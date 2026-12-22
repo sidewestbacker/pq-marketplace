@@ -24,11 +24,15 @@ export type SessionUser = {
   nostrNip05: string | null;
   xmrAddress: string | null;
   btcAddress: string | null;
+  evmAddress: string | null;
+  cakeWalletAddress: string | null;
+  cakeWalletChain: string | null;
+  authProvider: string;
   defaultCity: string | null;
   defaultRegion: string | null;
   language: string | null;
   isDemo: boolean;
-  kind: "telegram" | "web";
+  kind: "telegram" | "cake" | "web";
 };
 
 type UserRow = {
@@ -44,6 +48,10 @@ type UserRow = {
   nostr_nip05: string | null;
   xmr_address?: string | null;
   btc_address?: string | null;
+  evm_address?: string | null;
+  cake_wallet_address?: string | null;
+  cake_wallet_chain?: string | null;
+  auth_provider?: string | null;
   default_city: string | null;
   default_region: string | null;
   language: string | null;
@@ -53,7 +61,7 @@ type UserRow = {
 const COOKIE = "pq_session";
 const LOGIN_TTL_MS = 10 * 60_000;
 
-function mapUser(row: UserRow, kind: "telegram" | "web"): SessionUser {
+function mapUser(row: UserRow, kind: "telegram" | "cake" | "web"): SessionUser {
   return {
     id: row.id,
     telegramId: row.telegram_id,
@@ -67,6 +75,10 @@ function mapUser(row: UserRow, kind: "telegram" | "web"): SessionUser {
     nostrNip05: row.nostr_nip05,
     xmrAddress: row.xmr_address ?? null,
     btcAddress: row.btc_address ?? null,
+    evmAddress: row.evm_address ?? null,
+    cakeWalletAddress: row.cake_wallet_address ?? null,
+    cakeWalletChain: row.cake_wallet_chain ?? null,
+    authProvider: row.auth_provider || (row.cake_wallet_address ? "cake_wallet" : "telegram"),
     defaultCity: row.default_city,
     defaultRegion: row.default_region,
     language: row.language,
@@ -75,11 +87,15 @@ function mapUser(row: UserRow, kind: "telegram" | "web"): SessionUser {
   };
 }
 
-async function createSession(userId: string): Promise<string> {
+export async function createSessionForUser(userId: string, kind: "telegram" | "cake" = "telegram"): Promise<string> {
   const id = newSessionId();
   const expires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
-  await sql("insert into sessions (id, user_id, kind, expires_at) values ($1, $2, 'telegram', $3)", [id, userId, expires]);
+  await sql("insert into sessions (id, user_id, kind, expires_at) values ($1, $2, $3, $4)", [id, userId, kind, expires]);
   return id;
+}
+
+async function createSession(userId: string): Promise<string> {
+  return createSessionForUser(userId, "telegram");
 }
 
 export async function setSessionCookie(sessionId: string): Promise<void> {
@@ -97,7 +113,7 @@ export async function readSession(): Promise<SessionUser | null> {
   const jar = await cookies();
   const sessionId = jar.get(COOKIE)?.value;
   if (!sessionId || !/^[0-9a-f]{64}$/.test(sessionId)) return null;
-  const rows = await sql<UserRow & { kind: "telegram" | "web" }>(
+  const rows = await sql<UserRow & { kind: "telegram" | "cake" | "web" }>(
     `select u.*, s.kind
      from sessions s
      join users u on u.id = s.user_id
@@ -105,9 +121,10 @@ export async function readSession(): Promise<SessionUser | null> {
     [sessionId],
   );
   const row = rows[0];
-  if (!row?.telegram_id) return null;
+  if (!row) return null;
+  if (!row.telegram_id && !row.cake_wallet_address) return null;
   await ensureCustomerWallets(row.id);
-  return mapUser(row, "telegram");
+  return mapUser(row, row.kind === "cake" ? "cake" : row.telegram_id ? "telegram" : "web");
 }
 
 export const RESERVED_HANDLES = new Set(["sidewestbacker", "pqmarketbot", "postquantum_marketplace"]);
@@ -280,6 +297,10 @@ export function publicUser(user: SessionUser) {
     nostrNip05: user.nostrNip05,
     xmrAddress: user.xmrAddress,
     btcAddress: user.btcAddress,
+    evmAddress: user.evmAddress,
+    cakeWalletAddress: user.cakeWalletAddress,
+    cakeWalletChain: user.cakeWalletChain,
+    authProvider: user.authProvider,
     lightningAddressVerified: false,
     nostrNip05Verified: false,
     defaultCity: user.defaultCity,

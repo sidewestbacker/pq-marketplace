@@ -38,6 +38,8 @@ type Props = {
   marketplaceSolanaAddress?: string | null;
   xmrAddress?: string | null;
   btcAddress?: string | null;
+  cakeWalletAddress?: string | null;
+  cakeWalletChain?: string | null;
   rates: SpotRates | null;
   onNotice: (message: string) => void;
   onError: (message: string) => void;
@@ -66,6 +68,8 @@ export function ConnectedWalletPanel({
   marketplaceSolanaAddress,
   xmrAddress,
   btcAddress,
+  cakeWalletAddress,
+  cakeWalletChain,
   rates,
   onNotice,
   onError,
@@ -395,13 +399,22 @@ export function ConnectedWalletPanel({
         </CardContent>
       </Card>
 
-      {/* Cake Wallet (XMR & BTC) Sync & Live Rates Card */}
+      {/* Cake Wallet (XMR & BTC) + Cake Pay Card */}
       <Card>
         <CardContent className="stack pad">
           <div className="meta">
             <strong>{t(lang, "cakeWalletSync")}</strong>
-            <Badge variant="outline">XMR · BTC</Badge>
+            <Badge variant="outline">XMR · BTC · Cake Pay</Badge>
           </div>
+          {cakeWalletAddress && (
+            <div className="stack">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="success">{t(lang, "cakeLoginVerifiedBadge")}</Badge>
+                {cakeWalletChain && <Badge variant="outline">{cakeWalletChain.toUpperCase()}</Badge>}
+              </div>
+              <p className="mono">{cakeWalletAddress}</p>
+            </div>
+          )}
           <p className="small muted">{t(lang, "cakeWalletHint")}</p>
           {rates && (
             <div className="stack">
@@ -468,6 +481,27 @@ export function ConnectedWalletPanel({
               </div>
             </>
           )}
+          <Separator />
+          <div className="stack">
+            <div className="meta">
+              <strong>{t(lang, "cakePayTitle")}</strong>
+              <Badge variant="outline">150,000+</Badge>
+            </div>
+            <p className="small muted">{t(lang, "cakePayHint")}</p>
+            <div className="flex flex-wrap gap-2">
+              <a
+                className="group-badge"
+                href="https://cakepay.com"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t(lang, "cakePayOpen")}
+              </a>
+              <a className="group-badge" href="cakewallet://">
+                {t(lang, "cakeLoginOpenApp")}
+              </a>
+            </div>
+          </div>
         </CardContent>
       </Card>
     </div>

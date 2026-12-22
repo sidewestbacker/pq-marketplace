@@ -19,7 +19,9 @@ async function sessionPayload(user: Awaited<ReturnType<typeof readSession>>) {
   return {
     user: publicUser(user),
     needsAccount: false,
-    telegram: true,
+    telegram: Boolean(user.telegramId),
+    cakeWallet: Boolean(user.cakeWalletAddress),
+    authProvider: user.authProvider,
     botConfigured: botToken() !== "",
     isAdmin: Boolean(staff),
     staff,

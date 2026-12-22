@@ -47,3 +47,12 @@ export function encodeLnurl(url: string): string {
   for (let i = 0; i < 6; i++) checksum.push((mod >> (5 * (5 - i))) & 31);
   return (hrp + "1" + [...data, ...checksum].map((v) => CHARSET[v]).join("")).toUpperCase();
 }
+
+export function encodeSegwitP2WPKH(hrp: string, program: Uint8Array): string {
+  const words = [0, ...convertBits(Buffer.from(program), 8, 5)];
+  const values = [...hrpExpand(hrp), ...words, 0, 0, 0, 0, 0, 0];
+  const mod = polymod(values) ^ 1;
+  const checksum: number[] = [];
+  for (let i = 0; i < 6; i++) checksum.push((mod >> (5 * (5 - i))) & 31);
+  return hrp + "1" + [...words, ...checksum].map((v) => CHARSET[v]).join("");
+}

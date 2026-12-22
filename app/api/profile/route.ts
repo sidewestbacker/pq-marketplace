@@ -141,6 +141,10 @@ export async function PATCH(request: Request) {
     nostr_nip05: string | null;
     xmr_address?: string | null;
     btc_address?: string | null;
+    evm_address?: string | null;
+    cake_wallet_address?: string | null;
+    cake_wallet_chain?: string | null;
+    auth_provider?: string | null;
     default_city: string | null;
     default_region: string | null;
     language: string | null;
@@ -161,6 +165,10 @@ export async function PATCH(request: Request) {
       nostrNip05: row.nostr_nip05,
       xmrAddress: row.xmr_address ?? null,
       btcAddress: row.btc_address ?? null,
+      evmAddress: row.evm_address ?? null,
+      cakeWalletAddress: row.cake_wallet_address ?? null,
+      cakeWalletChain: row.cake_wallet_chain ?? null,
+      authProvider: row.auth_provider || user.authProvider,
       defaultCity: row.default_city,
       defaultRegion: row.default_region,
       language: row.language,

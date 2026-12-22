@@ -135,6 +135,19 @@ export function DonateDialog({ lang, open, onOpenChange, onCopied }: { lang: Lan
           </TabsContent>
         </Tabs>
 
+        <Card>
+          <CardContent className="stack pad">
+            <div className="flex items-center justify-between gap-2">
+              <strong>{t(lang, "cakePayTab")}</strong>
+              <Badge variant="outline">XMR · BTC · Lightning</Badge>
+            </div>
+            <p className="small muted">{t(lang, "cakePaySupportHint")}</p>
+            <a className="group-badge" href="https://cakepay.com" target="_blank" rel="noreferrer">
+              {t(lang, "cakePayOpen")}
+            </a>
+          </CardContent>
+        </Card>
+
         <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-white/10">
           <a className="group-badge" href="https://x.com/sidewestbacker" target="_blank" rel="noreferrer">{t(lang, "creatorLabel")}</a>
           <a className="group-badge" href="https://github.com/sidewestbacker/pq-marketplace" target="_blank" rel="noreferrer">{t(lang, "githubRepo")}</a>

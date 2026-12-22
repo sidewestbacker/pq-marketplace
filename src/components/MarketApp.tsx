@@ -11,6 +11,7 @@ import { DonateDialog } from "@/components/DonateDialog";
 import { WhitepaperDialog } from "@/components/WhitepaperDialog";
 import { MeetupMapPicker, MeetupMapPreview } from "@/components/MeetupMapPicker";
 import { ConnectedWalletPanel } from "@/components/ConnectedWalletPanel";
+import { CakeLoginPanel } from "@/components/CakeLoginPanel";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -111,14 +112,18 @@ type User = {
   nostrNip05: string | null;
   xmrAddress?: string | null;
   btcAddress?: string | null;
+  evmAddress?: string | null;
+  cakeWalletAddress?: string | null;
+  cakeWalletChain?: string | null;
+  authProvider?: string;
   defaultCity: string | null;
   defaultRegion: string | null;
   language: string | null;
-  kind: "telegram" | "web";
+  kind: "telegram" | "cake" | "web";
 };
 type RegionCount = { name: string; count: number };
 type CityCount = { region: string; name: string; count: number };
-type PayTab = "bey" | "cashu" | "solana" | "xmr" | "btc";
+type PayTab = "bey" | "cashu" | "solana" | "xmr" | "btc" | "cake_pay";
 type PayQuote = { address: string; amountSats: number; qrPayload: string; copy: string; deepLink: string };
 type Checkout = {
   orderId: string;
@@ -1650,6 +1655,8 @@ export function MarketApp() {
             marketplaceSolanaAddress={wallet?.solanaAddress}
             xmrAddress={user.xmrAddress}
             btcAddress={user.btcAddress}
+            cakeWalletAddress={user.cakeWalletAddress}
+            cakeWalletChain={user.cakeWalletChain}
             rates={rates}
             onNotice={setNotice}
             onError={setError}
@@ -1714,12 +1721,33 @@ export function MarketApp() {
         <div className="modal" onClick={() => setAccountOpen(false)}>
           <div className="sheet stack" onClick={(e) => e.stopPropagation()}>
             <h2>{t(lang, "customerAccount")}</h2>
-            <p className="small muted">{t(lang, "accountHint")}</p>
-            <Button onClick={() => startBotLogin().catch((err: Error) => setLoginError(err.message === "bot_token_missing" ? t(lang, "botTokenMissing") : err.message === "rate_limited" ? t(lang, "rateLimited") : err.message))}>{t(lang, "createAccountWallet")}</Button>
-            {loginWait && <p className="small">{t(lang, "telegramLoginWait")}</p>}
-            {loginError && <p className="error">{errorLabel(lang, loginError)}</p>}
-            <p className="small muted">{t(lang, "telegramWidgetHint")}</p>
-            <div ref={widgetHost} hidden={!widgetReady} />
+            <Tabs defaultValue="telegram">
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="telegram">{t(lang, "loginTabTelegram")}</TabsTrigger>
+                <TabsTrigger value="cake">{t(lang, "loginTabCake")}</TabsTrigger>
+              </TabsList>
+              <TabsContent value="telegram" className="stack">
+                <p className="small muted">{t(lang, "accountHint")}</p>
+                <Button onClick={() => startBotLogin().catch((err: Error) => setLoginError(err.message === "bot_token_missing" ? t(lang, "botTokenMissing") : err.message === "rate_limited" ? t(lang, "rateLimited") : err.message))}>{t(lang, "createAccountWallet")}</Button>
+                {loginWait && <p className="small">{t(lang, "telegramLoginWait")}</p>}
+                {loginError && <p className="error">{errorLabel(lang, loginError)}</p>}
+                <p className="small muted">{t(lang, "telegramWidgetHint")}</p>
+                <div ref={widgetHost} hidden={!widgetReady} />
+              </TabsContent>
+              <TabsContent value="cake" className="stack">
+                <CakeLoginPanel
+                  lang={lang}
+                  onNotice={setNotice}
+                  onSuccess={async () => {
+                    setAccountOpen(false);
+                    setLoginWait(false);
+                    setLoginError("");
+                    setNeedsAccount(false);
+                    await Promise.all([refreshProfile(), refreshWallet(true), refreshOrders(), refreshMine(), refreshStats()]);
+                  }}
+                />
+              </TabsContent>
+            </Tabs>
             <Button variant="outline" onClick={() => { setAccountOpen(false); setLoginWait(false); setLoginError(""); }}>{t(lang, "close")}</Button>
           </div>
         </div>
@@ -1794,6 +1822,7 @@ export function MarketApp() {
               <button className={payTab === "solana" ? "on" : ""} onClick={() => { setPayTab("solana"); setProof(""); }}>Solana</button>
               <button className={payTab === "xmr" ? "on" : ""} onClick={() => { setPayTab("xmr"); setProof(""); }}>{t(lang, "cakeXmrTab")}</button>
               <button className={payTab === "btc" ? "on" : ""} onClick={() => { setPayTab("btc"); setProof(""); }}>{t(lang, "cakeBtcTab")}</button>
+              <button className={payTab === "cake_pay" ? "on" : ""} onClick={() => { setPayTab("cake_pay"); setProof(""); }}>{t(lang, "cakePayTab")}</button>
               <button className={payTab === "cashu" ? "on" : ""} onClick={() => { setPayTab("cashu"); setProof(""); }}>Cashu</button>
             </div>
             {payTab !== "cashu" && (
@@ -1883,6 +1912,43 @@ export function MarketApp() {
                         </div>
                       </>
                     )}
+                  </>
+                )}
+                {payTab === "cake_pay" && (
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <strong>{t(lang, "cakePayTitle")}</strong>
+                      <Badge variant="outline">XMR · BTC · Lightning</Badge>
+                    </div>
+                    <p className="small muted">{t(lang, "cakePayHint")}</p>
+                    <p className="small">
+                      <strong>{formatFiat(checkout.fiat)}</strong>
+                    </p>
+                    <p className="small muted">
+                      ≈ {checkout.cakeWallet?.xmr.amount ?? "—"} XMR · ≈ {checkout.cakeWallet?.btc.amount ?? "—"} BTC
+                    </p>
+                    <p className="small muted">{t(lang, "cakePaySteps")}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <a
+                        className="primary"
+                        style={{ textAlign: "center", textDecoration: "none" }}
+                        href="https://cakepay.com"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {t(lang, "cakePayOpen")}
+                      </a>
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          navigator.clipboard
+                            .writeText(`${checkout.fiat.eur.toFixed(2)} EUR / ${checkout.fiat.usd.toFixed(2)} USD / ${checkout.fiat.pln.toFixed(2)} PLN (Order ${checkout.orderId})`)
+                            .then(() => setNotice(t(lang, "copied")))
+                        }
+                      >
+                        {t(lang, "copy")}
+                      </Button>
+                    </div>
                   </>
                 )}
                 {payTab === "btc" && (
@@ -1980,6 +2046,12 @@ export function MarketApp() {
               <>
                 <label>{t(lang, "cakeTxReference")}<Input value={proof} onChange={(e) => setProof(e.target.value)} /></label>
                 <Button onClick={() => submitProof(payTab).catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</Button>
+              </>
+            )}
+            {payTab === "cake_pay" && (
+              <>
+                <label>{t(lang, "cakePayOrderRef")}<Input value={proof} onChange={(e) => setProof(e.target.value)} /></label>
+                <Button onClick={() => submitProof("cake_pay").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</Button>
               </>
             )}
             {payTab === "bey" && (
