@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+<rect width="640" height="420" fill="#0b141c"/>
+<circle cx="520" cy="60" r="90" fill="#34d399" opacity="0.08"/>
+<path d="M320 70 L470 120 V250 C470 340 400 400 320 430 C240 400 170 340 170 250 V120 Z" fill="none" stroke="#34d399" stroke-width="10"/>
+<text x="32" y="390" fill="#d1fae5" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing="4">VPN</text>
+</svg>

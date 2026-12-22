@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+<rect width="640" height="420" fill="#0b141c"/>
+<circle cx="520" cy="60" r="90" fill="#a7f3d0" opacity="0.08"/>
+<rect x="190" y="110" width="260" height="280" rx="12" fill="none" stroke="#a7f3d0" stroke-width="10"/><path d="M320 110 V390" stroke="#a7f3d0" stroke-width="8"/>
+<text x="32" y="390" fill="#d1fae5" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing="4">BOOK</text>
+</svg>

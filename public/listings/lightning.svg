@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+<rect width="640" height="420" fill="#0b141c"/>
+<circle cx="520" cy="60" r="90" fill="#fbbf24" opacity="0.08"/>
+<path d="M360 90 L230 270 H320 L280 410 L430 220 H330 Z" fill="#fbbf24"/>
+<text x="32" y="390" fill="#d1fae5" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing="4">LN</text>
+</svg>

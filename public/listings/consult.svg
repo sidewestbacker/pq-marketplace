@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+<rect width="640" height="420" fill="#0b141c"/>
+<circle cx="520" cy="60" r="90" fill="#22d3ee" opacity="0.08"/>
+<circle cx="320" cy="250" r="110" fill="none" stroke="#22d3ee" stroke-width="8"/><circle cx="320" cy="250" r="40" fill="#22d3ee"/>
+<text x="32" y="390" fill="#d1fae5" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing="4">PQ</text>
+</svg>

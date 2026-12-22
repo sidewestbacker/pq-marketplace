@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+<rect width="640" height="420" fill="#0b141c"/>
+<circle cx="520" cy="60" r="90" fill="#34d399" opacity="0.08"/>
+<rect x="150" y="180" width="42" height="140" rx="8" fill="none" stroke="#34d399" stroke-width="6"/><rect x="205" y="180" width="42" height="140" rx="8" fill="none" stroke="#34d399" stroke-width="6"/><rect x="260" y="180" width="42" height="140" rx="8" fill="none" stroke="#34d399" stroke-width="6"/><rect x="315" y="180" width="42" height="140" rx="8" fill="none" stroke="#34d399" stroke-width="6"/><rect x="370" y="180" width="42" height="140" rx="8" fill="none" stroke="#34d399" stroke-width="6"/><rect x="425" y="180" width="42" height="140" rx="8" fill="none" stroke="#34d399" stroke-width="6"/>
+<text x="32" y="390" fill="#d1fae5" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing="4">KEYS</text>
+</svg>

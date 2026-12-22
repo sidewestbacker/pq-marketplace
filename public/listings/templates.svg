@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">
+<rect width="640" height="420" fill="#0b141c"/>
+<circle cx="520" cy="60" r="90" fill="#22d3ee" opacity="0.08"/>
+<rect x="180" y="120" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="270" y="120" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="360" y="120" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="180" y="190" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="270" y="190" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="360" y="190" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="180" y="260" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="270" y="260" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/><rect x="360" y="260" width="70" height="50" rx="8" fill="none" stroke="#22d3ee" stroke-width="6"/>
+<text x="32" y="390" fill="#d1fae5" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing="4">WEB3</text>
+</svg>
