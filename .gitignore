@@ -1,0 +1,16 @@
+node_modules
+.next
+.pglite
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.pem
+*.key
+*.macaroon
+*.log
+.DS_Store
+tsconfig.tsbuildinfo

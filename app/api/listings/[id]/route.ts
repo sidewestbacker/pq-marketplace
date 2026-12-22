@@ -1,0 +1,160 @@
+import { requireUser, isResponse, json, readBody } from "@/lib/http";
+import { readSession, reservedBeyAddress } from "@/lib/auth";
+import { sql } from "@/lib/db";
+import { LISTING_SELECT, mapListing, type ListingRow } from "@/lib/listings";
+import {
+  cleanMultiline,
+  cleanText,
+  isCashuRequest,
+  isHttpsUrl,
+  isLightningAddress,
+  isPhotoRef,
+} from "@/lib/validate";
+import { isOnlinePlace, normalizePlace } from "@/lib/cities";
+import { rememberLocation } from "@/lib/locations";
+
+export const dynamic = "force-dynamic";
+
+function parsePriceSats(value: unknown): number | null {
+  const raw = typeof value === "number" ? String(value) : typeof value === "string" ? value : "";
+  const normalized = raw.replace(/[\s\u00a0]/g, "").replace(",", ".");
+  if (!/^\d+(\.0+)?$/.test(normalized)) return null;
+  const priceSats = Number(normalized);
+  if (!Number.isInteger(priceSats) || priceSats < 1 || priceSats > 50_000_000) return null;
+  return priceSats;
+}
+
+export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const { id } = await context.params;
+  if (!/^lst_[a-z0-9_]+$/i.test(id)) return json({ error: "not_found" }, 404);
+  const rows = await sql<ListingRow>(`${LISTING_SELECT} where l.id = $1 and l.status <> 'deleted'`, [id]);
+  if (!rows[0]) return json({ error: "not_found" }, 404);
+  const user = await readSession();
+  if (rows[0].status !== "active" && rows[0].seller_id !== user?.id) return json({ error: "not_found" }, 404);
+  if ((isOnlinePlace(rows[0].city) || isOnlinePlace(rows[0].region) || rows[0].type !== "physical") && rows[0].seller_id !== user?.id) {
+    return json({ error: "not_found" }, 404);
+  }
+  return json({ listing: await mapListing(rows[0]) });
+}
+
+export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  if (isResponse(user)) return user;
+  const { id } = await context.params;
+  const existing = await sql<{ seller_id: string; status: string; region: string | null; city: string | null }>(
+    "select seller_id, status, region, city from listings where id = $1",
+    [id],
+  );
+  if (!existing[0] || existing[0].seller_id !== user.id || existing[0].status === "deleted") {
+    return json({ error: "not_found" }, 404);
+  }
+  const body = await readBody(request).catch(() => null);
+  if (!body) return json({ error: "invalid_body" }, 400);
+
+  if (body.status === "paused" || body.status === "active") {
+    if (body.status === "active") {
+      const nextRegion = body.region !== undefined ? normalizePlace(body.region) : existing[0].region ?? "";
+      const nextCity = body.city !== undefined ? normalizePlace(body.city) : existing[0].city ?? "";
+      if (!nextRegion || !nextCity || isOnlinePlace(nextRegion) || isOnlinePlace(nextCity)) {
+        return json({ error: "location_required" }, 400);
+      }
+    }
+    await sql("update listings set status = $2, type = 'physical', updated_at = now() where id = $1", [id, body.status]);
+  }
+
+  const titleSource = body.titlePl !== undefined || body.titleEn !== undefined
+    ? cleanText(body.titlePl, 120) || cleanText(body.titleEn, 120)
+    : null;
+  if (titleSource !== null && titleSource.length < 3) return json({ error: "invalid_title" }, 400);
+  const titlePl = titleSource;
+  const descriptionSource = body.descriptionPl !== undefined || body.descriptionEn !== undefined
+    ? cleanMultiline(body.descriptionPl, 2000) || cleanMultiline(body.descriptionEn, 2000)
+    : null;
+  if (descriptionSource !== null && descriptionSource.length < 3) return json({ error: "invalid_description" }, 400);
+  const priceSats = body.priceSats !== undefined ? parsePriceSats(body.priceSats) : null;
+  if (body.priceSats !== undefined && priceSats === null) return json({ error: "invalid_price" }, 400);
+  const photoUrl = body.photoUrl !== undefined ? cleanText(body.photoUrl, 450_000) : null;
+  if (photoUrl && !isPhotoRef(photoUrl)) return json({ error: "invalid_photo" }, 400);
+  const lightningAddress = body.lightningAddress !== undefined ? cleanText(body.lightningAddress, 120).toLowerCase() : null;
+  if (lightningAddress && !isLightningAddress(lightningAddress)) return json({ error: "invalid_lightning" }, 400);
+  if (reservedBeyAddress(lightningAddress)) return json({ error: "reserved_address" }, 409);
+  const cashuMint = body.cashuMint !== undefined ? cleanText(body.cashuMint, 200) : null;
+  if (cashuMint && !isHttpsUrl(cashuMint)) return json({ error: "invalid_mint" }, 400);
+  const cashuRequest = body.cashuRequest !== undefined ? cleanText(body.cashuRequest, 4000) : null;
+  if (cashuRequest && !isCashuRequest(cashuRequest)) return json({ error: "invalid_cashu_request" }, 400);
+  let region: string | null = null;
+  let city: string | null = null;
+  if (body.region !== undefined || body.city !== undefined) {
+    const requestedRegion = body.region !== undefined ? normalizePlace(body.region) : existing[0].region ?? "";
+    const requestedCity = body.city !== undefined ? normalizePlace(body.city) : existing[0].city ?? "";
+    if ((body.region !== undefined && cleanText(body.region, 80) && !requestedRegion) || (body.city !== undefined && cleanText(body.city, 80) && !requestedCity)) {
+      return json({ error: "invalid_location" }, 400);
+    }
+    if (isOnlinePlace(requestedRegion) || isOnlinePlace(requestedCity)) return json({ error: "location_required" }, 400);
+    const place = await rememberLocation(requestedRegion, requestedCity);
+    if (!place) return json({ error: "location_required" }, 400);
+    region = place.region;
+    city = place.city;
+  }
+
+  await sql(
+    `update listings set
+      title_pl = coalesce($2, title_pl),
+      title_en = coalesce($3, title_en),
+      description_pl = coalesce($4, description_pl),
+      description_en = coalesce($5, description_en),
+      price_sats = coalesce($6, price_sats),
+      photo_url = coalesce($7, photo_url),
+      delivery_note = coalesce($8, delivery_note),
+      item_condition = coalesce($9, item_condition),
+      location = coalesce($10, location),
+      shipping = coalesce($11, shipping),
+      turnaround = coalesce($12, turnaround),
+      scope = coalesce($13, scope),
+      lightning_address = coalesce($14, lightning_address),
+      cashu_mint = coalesce($15, cashu_mint),
+      cashu_request = coalesce($16, cashu_request),
+      city = coalesce($17, city),
+      region = coalesce($18, region),
+      group_id = case when $19::boolean then $20 else group_id end,
+      type = 'physical',
+      updated_at = now()
+     where id = $1`,
+    [
+      id,
+      titlePl,
+      body.titleEn !== undefined ? cleanText(body.titleEn, 120) : null,
+      descriptionSource,
+      body.descriptionEn !== undefined ? cleanMultiline(body.descriptionEn, 2000) || descriptionSource : descriptionSource,
+      priceSats,
+      photoUrl,
+      body.deliveryNote !== undefined ? cleanMultiline(body.deliveryNote, 500) : null,
+      body.condition !== undefined ? cleanText(body.condition, 40) : null,
+      body.location !== undefined ? cleanText(body.location, 80) : null,
+      body.shipping !== undefined ? cleanText(body.shipping, 160) : null,
+      body.turnaround !== undefined ? cleanText(body.turnaround, 80) : null,
+      body.scope !== undefined ? cleanMultiline(body.scope, 500) : null,
+      lightningAddress,
+      cashuMint,
+      cashuRequest,
+      city,
+      region,
+      body.groupId !== undefined,
+      typeof body.groupId === "string" && /^grp_[a-z0-9_]+$/i.test(body.groupId) ? body.groupId : null,
+    ],
+  );
+  const rows = await sql<ListingRow>(`${LISTING_SELECT} where l.id = $1`, [id]);
+  return json({ listing: await mapListing(rows[0]) });
+}
+
+export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
+  const user = await requireUser();
+  if (isResponse(user)) return user;
+  const { id } = await context.params;
+  const result = await sql<{ id: string }>(
+    "update listings set status = 'deleted', updated_at = now() where id = $1 and seller_id = $2 and status <> 'deleted' returning id",
+    [id, user.id],
+  );
+  if (!result[0]) return json({ error: "not_found" }, 404);
+  return json({ ok: true });
+}
