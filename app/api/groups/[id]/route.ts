@@ -16,6 +16,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     region: string;
     city: string;
     telegram_url: string | null;
+    country_code?: string | null;
+    country_name?: string | null;
+    country_flag?: string | null;
   }>("select * from sales_groups where id = $1", [id]);
   const group = groups[0];
   if (!group) return json({ error: "not_found" }, 404);
@@ -41,6 +44,9 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
       region: group.region,
       city: group.city,
       telegramUrl: group.telegram_url,
+      countryCode: group.country_code ?? null,
+      countryName: group.country_name ?? null,
+      countryFlag: group.country_flag ?? null,
       memberCount: Number(members[0]?.count ?? 0),
       joined: Boolean(joined[0]),
       creatorId: group.creator_id,

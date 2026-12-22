@@ -1,39 +1,58 @@
-# POST QUANTUM MARKETPLACE
+# Post Quantum Marketplace
 
-Telegram Mini App and bot backend for [@YourMarketBot](https://t.me/YourMarketBot), with listing posts to [@your_marketplace_group](https://t.me/your_marketplace_group).
+Minimalist, privacy-first peer-to-peer marketplace for **physical goods only**, organized by **worldwide Regions and Cities** — powered by **Live Solana Mainnet Escrow**, **Bey Wallet / Lightning**, **Cashu PQ Mint**, and **Telegram Mini App**.
 
-Default language is German, with a DE / PL / EN / RU / UA switcher and SVG flags. A saved language preference is kept. Listings are physical products organized by region and city. City sales groups, PQ escrow, and POST QUANTUM MINT are part of the marketplace. Each payment splits 88% to the seller, 10% platform fee, and 2% Marketplace development. Prices are shown in sats with EUR, USD, and PLN equivalents. Cashu from this mint can also fund an order.
+- **Live App:** [https://pq-marketplace.netlify.app](https://pq-marketplace.netlify.app)
+- **Creator on X:** [https://x.com/sidewestbacker](https://x.com/sidewestbacker)
+- **Official Repository:** [https://github.com/sidewestbacker/pq-marketplace](https://github.com/sidewestbacker/pq-marketplace)
 
-The administrator panel is for verified Telegram user `@admin` (`1000000001`). A web nickname never grants admin access. On the web, unlock the panel with a 6-digit code sent by `@YourMarketBot`, or with `ADMIN_ACCESS_TOKEN`. The admin can inspect customer Solana wallets, freeze them, and manage the `PQM` token. `100,000` PQM is the minimum to qualify as a holder and appear on the public leaderboard. Total PQM is the internal balance plus the Solana SPL balance. The PQM token on Solana is coming soon for purchase.
+---
 
-## Run locally
+## Documentation & Whitepapers
+
+- [Whitepaper (English)](./docs/WHITEPAPER.md)
+- [Whitepaper (Deutsch)](./docs/WHITEPAPER_DE.md)
+- [Whitepaper (Polski)](./docs/WHITEPAPER_PL.md)
+- [Roadmap (4 Phases)](./docs/ROADMAP.md)
+
+## Key Features
+
+- **Physical-Only Local Commerce:** Zero legacy categories — browse and list directly by Region and City.
+- **5 Languages:** German (`DE` default), Polish (`PL`), English (`EN`), Russian (`RU`), Ukrainian (`UA`) with SVG flags.
+- **Live Solana Mainnet Escrow:** Unique order reference + memo verification, atomic **88% Seller / 10% Commission / 2% Development Fund** on-chain release, on-chain refunds, and Solscan proof links.
+- **Bey Wallet, Lightning & Cashu PQ Mint:** Full multi-rail settlement support.
+- **RBAC Admin Panel:** Escrow Console, Fee Vault, Wallets, Communities, Listings, and PQM Leaderboard management.
+- **Netlify DB (Postgres):** Automatic SQL migrations and serverless deployment via `@netlify/database`.
+
+## Roadmap Summary
+
+1. **Phase 1 (Live):** Physical-only Region/City Marketplace, 5 languages, Telegram Mini App, Live Solana Escrow (88/10/2), Admin Panel & Netlify DB.
+2. **Phase 2 (In Progress):** City Sales Communities expansion, dispute analytics, merchant reputation & verified local hubs.
+3. **Phase 3 (Upcoming):** PQM SPL Token on Solana Devnet → Mainnet, 100,000 PQM Leaderboard tiers, community governance.
+4. **Phase 4 (Long-Term):** Cross-city fulfillment network, open developer SDK & community-run mints.
+
+Read the full roadmap in [docs/ROADMAP.md](./docs/ROADMAP.md).
+
+## Support the Project
+
+If you want to support ongoing development of **Post Quantum Marketplace**:
+
+- **USDC (Arbitrum One)** — Minimum support: **$10**  
+  `0x0798321eB0D99CcA26600970DF412f535d337542`
+- **USDC (Solana)** — Minimum support: **$10**  
+  `7cvHqpYJamdDm7hHAo5pEoqACfH6UqdWLwVeUgD5X2U9`
+- **Bey Wallet / Ecash** (Receiving Mint: `21mint.me`):  
+  `sidewestbacker@bey.cash`  
+  `npub16jwrnh386vuey59hwv4rl503j5tzvqxgsuyxz5n0vg6jelghheaq2jm57u`
+- **Lightning (`@npub.cash`):**  
+  `npub16jwrnh386vuey59hwv4rl503j5tzvqxgsuyxz5n0vg6jelghheaq2jm57u@npub.cash`
+
+## Local Development
 
 ```bash
 npm install
+cp .env.example .env.local
 npm run dev
 ```
 
-Open http://127.0.0.1:3000. Visitors can browse listings, communities, and the leaderboard without signing in. An account is created only after a verified Telegram login: Mini App `initData`, the Telegram Login Widget, or a one-time `@YourMarketBot` login link. The first login provisions that account's Solana wallet. The Solana secret is encrypted at rest with AES-256-GCM and is never returned by the API, shown in the UI, or sent over Telegram.
-
-## Environment
-
-Read at runtime, never committed:
-
-- `TELEGRAM_BOT_TOKEN` — bot token for @YourMarketBot
-- `TELEGRAM_CHAT_ID` — optional, defaults to `-1000000000000`
-- `TELEGRAM_WEBHOOK_SECRET` — required before the webhook accepts updates
-- `TELEGRAM_ADMIN_IDS` — optional extra Telegram user ids; `1000000001` is always included
-- `ADMIN_ACCESS_TOKEN` — optional token that unlocks the web administrator panel
-- `SOLANA_RPC_URL` — optional Solana RPC, fallback `https://api.mainnet-beta.solana.com`
-- `SOLANA_ESCROW_PRIVATE_KEY` — live escrow signer. Base58 secret key, JSON array of 64 bytes, or 64-byte hex. The server shows only the public address. The private key is never returned by the API.
-- `SOLANA_FEE_WALLET_ADDRESS` — Solana address for the 10% platform commission
-- `SOLANA_DEV_FUND_WALLET_ADDRESS` — Solana address for the 2% Marketplace development fund. Falls back to `SOLANA_FEE_WALLET_ADDRESS` when unset.
-- `PQM_SOLANA_MINT` — optional Solana SPL mint; the admin panel can also store it
-- `WALLET_ENCRYPTION_KEY` — required in production; 32-byte hex or base64 key used to encrypt custodial wallet secrets with AES-256-GCM. The published app refuses to create wallets when this value is missing.
-- `DATABASE_URL` — set by the host when the app is published with Postgres
-
-Without the bot token, listings stay in the database and group publishing is skipped.
-
-## Bot setup
-
-After the token and webhook secret are available, open the Mini App from Telegram, go to Profile, and use the bot panel to register `/api/telegram/webhook`, set the menu button, and send a test post.
+Configure all secrets (`SOLANA_ESCROW_PRIVATE_KEY`, `DATABASE_URL` / `NETLIFY_DB_URL`, `TELEGRAM_BOT_TOKEN`, `ADMIN_ACCESS_TOKEN`, `WALLET_ENCRYPTION_KEY`) strictly via environment variables — never commit secrets to Git.

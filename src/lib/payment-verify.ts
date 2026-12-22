@@ -1,17 +1,36 @@
+import bs58 from "bs58";
 import { solanaRpc } from "./chain-balances";
 
 type Rpc = (method: string, params: unknown[]) => Promise<unknown>;
 
 async function rpcCall(url: string, method: string, params: unknown[]): Promise<unknown> {
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json", "user-agent": "post-quantum-marketplace" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-    signal: AbortSignal.timeout(8000),
-  });
-  const json = (await response.json()) as { result?: unknown; error?: { message?: string } };
-  if (json.error) throw new Error(json.error.message || "rpc_error");
-  return json.result;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", "user-agent": "post-quantum-marketplace" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) {
+        if ((response.status === 429 || response.status >= 500) && attempt === 0) {
+          await new Promise((r) => setTimeout(r, 350));
+          continue;
+        }
+        throw new Error(`rpc_http_${response.status}`);
+      }
+      const json = (await response.json()) as { result?: unknown; error?: { message?: string } };
+      if (json.error) throw new Error(json.error.message || "rpc_error");
+      return json.result;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 350));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("rpc_error");
 }
 
 async function spotUsd(symbol: "BTC" | "SOL"): Promise<number> {
@@ -121,6 +140,13 @@ export function solanaMemoTexts(tx: SolanaPaymentTx | null): string[] {
     else if (instruction.parsed && typeof instruction.parsed === "object" && "memo" in instruction.parsed) {
       const memo = (instruction.parsed as { memo?: unknown }).memo;
       if (typeof memo === "string" && memo) texts.push(memo);
+    } else if (typeof instruction.data === "string" && instruction.data) {
+      try {
+        const decoded = new TextDecoder().decode(bs58.decode(instruction.data)).trim();
+        if (decoded) texts.push(decoded);
+      } catch {
+        // ignore non-base58 memo data
+      }
     }
   }
   return texts;
@@ -186,7 +212,7 @@ export async function verifySolanaEscrowPayment(
       { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
     ])) as SolanaPaymentTx | null;
     if (!tx || tx.meta?.err) return null;
-    if (!Number.isFinite(tx.blockTime) || Number(tx.blockTime) < Math.floor(expected.notBeforeMs / 1000)) return null;
+    if (!Number.isFinite(tx.blockTime) || Number(tx.blockTime) < Math.floor(expected.notBeforeMs / 1000) - 120) return null;
     if (!solanaHasReference(tx, expected.reference)) return null;
     if (!solanaMemoTexts(tx).includes(expected.memo)) return null;
     const escrowCredit = solanaCreditLamports(tx, expected.escrowAddress);
@@ -230,7 +256,7 @@ export async function verifySolanaPayment(
       { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
     ])) as SolanaPaymentTx | null;
     if (!tx || tx.meta?.err) return false;
-    if (!Number.isFinite(tx.blockTime) || Number(tx.blockTime) < Math.floor(expected.notBeforeMs / 1000)) return false;
+    if (!Number.isFinite(tx.blockTime) || Number(tx.blockTime) < Math.floor(expected.notBeforeMs / 1000) - 120) return false;
     if (solanaCreditLamports(tx, expected.recipient) < expected.lamports) return false;
     if (!solanaHasReference(tx, expected.reference)) return false;
     return solanaMemoTexts(tx).includes(expected.memo);

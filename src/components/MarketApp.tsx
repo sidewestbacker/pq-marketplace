@@ -8,6 +8,8 @@ import { isOnlinePlace, locationLabel } from "@/lib/cities";
 import { AdminPanel } from "@/components/AdminPanel";
 import { FaqPanel } from "@/components/FaqPanel";
 import { DonateDialog } from "@/components/DonateDialog";
+import { WhitepaperDialog } from "@/components/WhitepaperDialog";
+import { MeetupMapPicker, MeetupMapPreview } from "@/components/MeetupMapPicker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,6 +41,9 @@ type Listing = {
   cashuRequest: string | null;
   groupId: string | null;
   groupName: string | null;
+  meetupLat?: number | null;
+  meetupLng?: number | null;
+  meetupLabel?: string | null;
   featured: boolean;
   seller: { id: string; name: string; username: string | null; rating: number | null; reviewCount: number; pqm?: number; tier?: string; founderMin?: number; progress?: number };
 };
@@ -51,6 +56,11 @@ type EscrowView = {
   autoReleaseAt: string | null;
   payoutStatus: string | null;
   payoutError?: string | null;
+  fundingMethod?: string | null;
+  fundingSolscan?: string | null;
+  payoutSolscan?: string | null;
+  refundSolscan?: string | null;
+  escrowSolanaAddress?: string | null;
   disputeReason: string | null;
 };
 type GroupCard = {
@@ -60,6 +70,9 @@ type GroupCard = {
   region: string;
   city: string;
   telegramUrl: string | null;
+  countryCode?: string | null;
+  countryName?: string | null;
+  countryFlag?: string | null;
   memberCount: number;
   listingCount: number;
   verified?: boolean;
@@ -165,7 +178,31 @@ declare global {
   }
 }
 
+const COUNTRY_OPTIONS = [
+  { code: "DE", flag: "🇩🇪", name: "Deutschland / Germany" },
+  { code: "PL", flag: "🇵🇱", name: "Polska / Poland" },
+  { code: "AT", flag: "🇦🇹", name: "Österreich / Austria" },
+  { code: "CH", flag: "🇨🇭", name: "Schweiz / Switzerland" },
+  { code: "GB", flag: "🇬🇧", name: "United Kingdom" },
+  { code: "US", flag: "🇺🇸", name: "United States" },
+  { code: "UA", flag: "🇺🇦", name: "Україна / Ukraine" },
+  { code: "RU", flag: "🇷🇺", name: "Россия / Russia" },
+  { code: "FR", flag: "🇫🇷", name: "France" },
+  { code: "NL", flag: "🇳🇱", name: "Nederland / Netherlands" },
+  { code: "CZ", flag: "🇨🇿", name: "Česko / Czechia" },
+  { code: "ES", flag: "🇪🇸", name: "España / Spain" },
+  { code: "IT", flag: "🇮🇹", name: "Italia / Italy" },
+  { code: "SE", flag: "🇸🇪", name: "Sverige / Sweden" },
+  { code: "NO", flag: "🇳🇴", name: "Norge / Norway" },
+  { code: "BE", flag: "🇧🇪", name: "België / Belgium" },
+  { code: "CA", flag: "🇨🇦", name: "Canada" },
+  { code: "OTHER", flag: "🌍", name: "Other / International" },
+];
+
 const emptyForm = {
+  meetupLat: null as number | null,
+  meetupLng: null as number | null,
+  meetupLabel: "",
   titlePl: "",
   titleEn: "",
   descriptionPl: "",
@@ -388,6 +425,7 @@ export function MarketApp() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [profileForm, setProfileForm] = useState({ displayName: "", lightningAddress: "", lightningPay: "", nostrNip05: "", defaultRegion: "", defaultCity: "" });
   const [donateOpen, setDonateOpen] = useState(false);
+  const [whitepaperOpen, setWhitepaperOpen] = useState(false);
   const [saveAddressesToProfile, setSaveAddressesToProfile] = useState(true);
   const [stats, setStats] = useState({ sales: 0, rating: null as number | null, reviews: 0 });
   const [bot, setBot] = useState<Record<string, unknown> | null>(null);
@@ -398,7 +436,7 @@ export function MarketApp() {
   const [marketStats, setMarketStats] = useState<MarketStats | null>(null);
   const [groupFilter, setGroupFilter] = useState("");
   const [openGroup, setOpenGroup] = useState<(GroupCard & { listings?: Listing[]; posts?: Array<{ id: string; body: string; author: string }> }) | null>(null);
-  const [groupForm, setGroupForm] = useState({ name: "", description: "", region: "", city: "", telegramUrl: "" });
+  const [groupForm, setGroupForm] = useState({ name: "", description: "", region: "", city: "", telegramUrl: "", countryCode: "DE", countryName: "Deutschland / Germany", countryFlag: "🇩🇪" });
   const [postBody, setPostBody] = useState("");
   const [mintStatus, setMintStatus] = useState<Record<string, unknown> | null>(null);
   const [mintAmount, setMintAmount] = useState("1000");
@@ -776,7 +814,7 @@ export function MarketApp() {
     const script = document.createElement("script");
     script.src = "https://telegram.org/js/telegram-widget.js?22";
     script.async = true;
-    script.setAttribute("data-telegram-login", "YourMarketBot");
+    script.setAttribute("data-telegram-login", "PQMarketBot");
     script.setAttribute("data-size", "large");
     script.setAttribute("data-onauth", `${callbackName}(user)`);
     script.setAttribute("data-request-access", "write");
@@ -887,10 +925,15 @@ export function MarketApp() {
     }
     const payload = {
       ...form,
-      titlePl: form.titlePl.trim() || title,
-      titleEn: form.titleEn.trim() || title,
-      descriptionPl: form.descriptionPl.trim() || description,
-      descriptionEn: form.descriptionEn.trim() || description,
+      title,
+      description,
+      titlePl: title,
+      titleEn: title,
+      descriptionPl: description,
+      descriptionEn: description,
+      meetupLat: form.meetupLat,
+      meetupLng: form.meetupLng,
+      meetupLabel: form.meetupLabel.trim(),
       photoUrl: form.photoUrl.trim() === "https://" ? "" : form.photoUrl.trim(),
       lightningAddress: form.lightningAddress.trim(),
       lightningPay: form.lightningPay.trim(),
@@ -978,7 +1021,7 @@ export function MarketApp() {
   );
 
   return (
-    <div className={accountOpen || selected || openGroup || checkout || donateOpen ? "shell modal-open" : "shell"}>
+    <div className={accountOpen || selected || openGroup || checkout || donateOpen || whitepaperOpen ? "shell modal-open" : "shell"}>
       <header className="top">
         <div className="brand">
           <strong>PQ MARKET</strong>
@@ -990,7 +1033,7 @@ export function MarketApp() {
         </nav>
         <div className="top-actions">
           <Button variant="outline" size="sm" onClick={() => setDonateOpen(true)}>{t(lang, "donate")}</Button>
-          <a className="group-badge" href="https://t.me/your_marketplace_group" target="_blank" rel="noreferrer">@your_marketplace_group</a>
+          <a className="group-badge" href="https://t.me/postquantum_marketplace" target="_blank" rel="noreferrer">@postquantum_marketplace</a>
           <button className="account-chip" onClick={() => (user ? setTab("profile") : (setLoginError(""), setAccountOpen(true)))}>
             {user ? user.displayName : t(lang, "account")}
           </button>
@@ -1104,8 +1147,11 @@ export function MarketApp() {
           {groups.length === 0 && <p className="muted">{t(lang, "noGroups")}</p>}
           {groups.map((group) => (
             <article key={group.id} className="card pad stack">
-              <strong>{group.name}</strong>
-              <span className="city-pill">{locationLabel(group.region, group.city, lang)}</span>
+              <strong>{group.countryFlag ? `${group.countryFlag} ` : ""}{group.name}</strong>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {group.countryName ? <span className="city-pill">{group.countryFlag ?? "🌍"} {group.countryName}</span> : null}
+                <span className="city-pill">{locationLabel(group.region, group.city, lang)}</span>
+              </div>
               <p className="small">{group.description}</p>
               <span className="small muted">{group.memberCount} {t(lang, "members")} · {group.listingCount} {t(lang, "groupListings")}</span>
               <span className="status">{tierLabel(lang, group.creatorTier)}</span>
@@ -1117,6 +1163,19 @@ export function MarketApp() {
           <h3>{t(lang, "createGroup")}</h3>
           <label>{t(lang, "groupName")}<Input value={groupForm.name} onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })} /></label>
           <label>{t(lang, "groupDescription")}<Textarea value={groupForm.description} onChange={(e) => setGroupForm({ ...groupForm, description: e.target.value })} /></label>
+          <label>{t(lang, "countryLabel")}
+            <select
+              value={groupForm.countryCode}
+              onChange={(e) => {
+                const chosen = COUNTRY_OPTIONS.find((c) => c.code === e.target.value) ?? COUNTRY_OPTIONS[0];
+                setGroupForm({ ...groupForm, countryCode: chosen.code, countryName: chosen.name, countryFlag: chosen.flag });
+              }}
+            >
+              {COUNTRY_OPTIONS.map((c) => (
+                <option key={c.code} value={c.code}>{c.flag} {c.name}</option>
+              ))}
+            </select>
+          </label>
           <label>{t(lang, "region")}<Input value={groupForm.region} onChange={(e) => setGroupForm({ ...groupForm, region: e.target.value })} placeholder={t(lang, "regionPlaceholder")} /></label>
           <label>{t(lang, "city")}<Input value={groupForm.city} onChange={(e) => setGroupForm({ ...groupForm, city: e.target.value })} placeholder={t(lang, "cityPlaceholder")} /></label>
           <label>{t(lang, "telegramGroup")}<Input value={groupForm.telegramUrl} onChange={(e) => setGroupForm({ ...groupForm, telegramUrl: e.target.value })} placeholder="https://t.me/" /></label>
@@ -1137,9 +1196,12 @@ export function MarketApp() {
               region: groupForm.region.trim(),
               city: groupForm.city.trim(),
               telegramUrl: groupForm.telegramUrl.trim(),
+              countryCode: groupForm.countryCode,
+              countryName: groupForm.countryName,
+              countryFlag: groupForm.countryFlag,
             }) }).then(() => {
               setNotice(t(lang, "groupCreated"));
-              setGroupForm({ name: "", description: "", region: "", city: "", telegramUrl: "" });
+              setGroupForm({ name: "", description: "", region: "", city: "", telegramUrl: "", countryCode: "DE", countryName: "Deutschland / Germany", countryFlag: "🇩🇪" });
               return Promise.all([refreshGroups(), refreshLocations(), refreshStats()]);
             }).catch((err: Error) => setError(err.message));
           }}>{t(lang, "createGroup")}</Button>
@@ -1191,7 +1253,7 @@ export function MarketApp() {
             <span className="small">{t(lang, "mintManual")}</span>
             <span className="small">{t(lang, "mintKeyset")}: {String(mintStatus?.keysetId ?? "—")}</span>
             <span className="small">{t(lang, "mintNuts")}: {Array.isArray(mintStatus?.nuts) ? (mintStatus?.nuts as string[]).join(", ") : "NUT-00 … NUT-07"}</span>
-            <span className="small">{t(lang, "platformFee")}: {String(mintStatus?.feeAddress ?? "admin@bey.cash")}</span>
+            <span className="small">{t(lang, "platformFee")}: {String(mintStatus?.feeAddress ?? "sidewestbacker@bey.cash")}</span>
             <span className="small muted">{t(lang, "feeLedger")}: {priceText(Number(mintStatus?.feeTotalSats ?? 0), previewFiat(Number(mintStatus?.feeTotalSats ?? 0)) ?? undefined, lang)}</span>
           </div>
           {user && (
@@ -1209,9 +1271,9 @@ export function MarketApp() {
                 <>
                   <div className="qr-card">
                     {mintQr ? <img src={mintQr} alt="Mint payment QR" /> : <span>QR</span>}
-                    <strong>{mintQuote.feeAddress ?? "admin@bey.cash"}</strong>
+                    <strong>{mintQuote.feeAddress ?? "sidewestbacker@bey.cash"}</strong>
                   </div>
-                  <p className="mono">{mintQuote.payment?.address ?? mintQuote.feeAddress ?? "admin@bey.cash"}</p>
+                  <p className="mono">{mintQuote.payment?.address ?? mintQuote.feeAddress ?? "sidewestbacker@bey.cash"}</p>
                   <p className="small">{priceText(mintQuote.amount, mintQuote.fiat, lang)}</p>
                   <Button variant="outline" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.address ?? mintQuote.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
                   <Button variant="outline" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
@@ -1255,10 +1317,13 @@ export function MarketApp() {
       {tab === "sell" && user && (
         <section className="stack panel">
           <h2>{editingId ? t(lang, "edit") : t(lang, "sell")}</h2>
-          <label>{t(lang, "titlePl")}<Input value={form.titlePl} onChange={(e) => setForm({ ...form, titlePl: e.target.value })} /></label>
-          <label>{t(lang, "titleEn")}<Input value={form.titleEn} onChange={(e) => setForm({ ...form, titleEn: e.target.value })} /></label>
-          <label>{t(lang, "descriptionPl")}<Textarea value={form.descriptionPl} onChange={(e) => setForm({ ...form, descriptionPl: e.target.value })} /></label>
-          <label>{t(lang, "descriptionEn")}<Textarea value={form.descriptionEn} onChange={(e) => setForm({ ...form, descriptionEn: e.target.value })} /></label>
+          <label>{t(lang, "productTitle")}<Input value={form.titlePl} onChange={(e) => setForm({ ...form, titlePl: e.target.value, titleEn: e.target.value })} /></label>
+          <label>{t(lang, "productDescription")}<Textarea value={form.descriptionPl} onChange={(e) => setForm({ ...form, descriptionPl: e.target.value, descriptionEn: e.target.value })} /></label>
+          <MeetupMapPicker
+            lang={lang}
+            value={{ lat: form.meetupLat, lng: form.meetupLng, label: form.meetupLabel }}
+            onChange={(next) => setForm({ ...form, meetupLat: next.lat, meetupLng: next.lng, meetupLabel: next.label })}
+          />
           <label>{t(lang, "priceCurrency")}
             <select className="field" value={priceUnit} onChange={(e) => {
               const next = e.target.value as "sats" | "PLN" | "EUR" | "USD";
@@ -1377,7 +1442,16 @@ export function MarketApp() {
                   <Button variant="outline" onClick={() => orderAction(order.id, "dispute", { reason: disputeReason })}>{t(lang, "dispute")}</Button>
                 </>
               )}
-              {order.escrow?.payoutStatus === "auto_settled" && <p className="small muted">{t(lang, "cashuAutoCredit")}</p>}
+              {order.escrow?.payoutStatus === "auto_settled" && (
+                <p className="small muted">{order.escrow.fundingMethod === "solana" ? t(lang, "escrowOnChainSettled") : t(lang, "cashuAutoCredit")}</p>
+              )}
+              {(order.escrow?.fundingSolscan || order.escrow?.payoutSolscan || order.escrow?.refundSolscan) && (
+                <div className="flex flex-wrap gap-2">
+                  {order.escrow?.fundingSolscan && <a className="group-badge" href={order.escrow.fundingSolscan} target="_blank" rel="noreferrer">{t(lang, "solscanLink")} · Escrow</a>}
+                  {order.escrow?.payoutSolscan && <a className="group-badge" href={order.escrow.payoutSolscan} target="_blank" rel="noreferrer">{t(lang, "solscanLink")} · {t(lang, "releaseOnChain")}</a>}
+                  {order.escrow?.refundSolscan && <a className="group-badge" href={order.escrow.refundSolscan} target="_blank" rel="noreferrer">{t(lang, "solscanLink")} · {t(lang, "refundOnChain")}</a>}
+                </div>
+              )}
               {order.escrow?.payoutError && <p className="small">{order.escrow.payoutError}</p>}
               {order.escrow?.payoutStatus === "claimable" && (
                 <>
@@ -1513,7 +1587,7 @@ export function MarketApp() {
 
           <div className="card pad stack">
             <h3>{t(lang, "botPanel")}</h3>
-            <p className="small muted">@YourMarketBot · @your_marketplace_group · {String(bot?.chatId ?? "-1000000000000")}</p>
+            <p className="small muted">@PQMarketBot · @postquantum_marketplace · {String(bot?.chatId ?? "GROUP_CHAT_ID")}</p>
             <p className="small">{t(lang, "botToken")}: {bot?.botConfigured ? t(lang, "configured") : t(lang, "missingSample")}</p>
             <p className="small">{t(lang, "webhookSecret")}: {bot?.webhookSecretConfigured ? t(lang, "configured") : t(lang, "missing")}</p>
             <p className="small mono">{t(lang, "webhook")}: {String((bot?.webhook as { url?: string } | null)?.url || t(lang, "notRegistered"))}</p>
@@ -1552,6 +1626,9 @@ export function MarketApp() {
             <p className="small muted">{t(lang, "reference")}</p>
             <p>{descOf(selected)}</p>
             {selected.shipping && <p className="small">{t(lang, "pickupNote")}: {selected.shipping}</p>}
+            {selected.meetupLat != null && selected.meetupLng != null && (
+              <MeetupMapPreview lang={lang} lat={selected.meetupLat} lng={selected.meetupLng} label={selected.meetupLabel} />
+            )}
             <p className="small">{t(lang, "seller")}: {selected.seller.name} {selected.seller.rating ? `· ${selected.seller.rating} ★` : ""}</p>
             <span className="status">{tierLabel(lang, selected.seller.tier)}</span>
             <span className="small">{t(lang, "pqmBalance")}: {selected.seller.pqm ?? 0} PQM</span>
@@ -1597,8 +1674,8 @@ export function MarketApp() {
             <div className="meta"><span>{checkout.orderId}</span><span>{countdown}</span></div>
             <div className="price">{priceText(checkout.priceSats, checkout.fiat, lang)}</div>
             <p className="small">{t(lang, "sellerShare")}: {priceText(checkout.sellerSats ?? 0, checkout.sellerFiat, lang)}{checkout.solana.amount ? ` · ${checkout.solana.amount} SOL` : ""}</p>
-            <p className="small">{t(lang, "platformFee")}: {priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}{checkout.solana.feeSol ? ` · ${checkout.solana.feeSol} SOL` : ""} → {checkout.feeAddress ?? "admin@bey.cash"}</p>
-            <p className="small">{t(lang, "devFund")}: {priceText(checkout.devSats ?? 0, checkout.devFiat, lang)}{checkout.solana.devSol ? ` · ${checkout.solana.devSol} SOL` : ""} → {checkout.feeAddress ?? "admin@bey.cash"}</p>
+            <p className="small">{t(lang, "platformFee")}: {priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}{checkout.solana.feeSol ? ` · ${checkout.solana.feeSol} SOL` : ""} → {checkout.feeAddress ?? "sidewestbacker@bey.cash"}</p>
+            <p className="small">{t(lang, "devFund")}: {priceText(checkout.devSats ?? 0, checkout.devFiat, lang)}{checkout.solana.devSol ? ` · ${checkout.solana.devSol} SOL` : ""} → {checkout.feeAddress ?? "sidewestbacker@bey.cash"}</p>
             <p className="small">{t(lang, "ownerTotal")}: {priceText(checkout.ownerSats ?? ((checkout.feeSats ?? 0) + (checkout.devSats ?? 0)), checkout.ownerFiat, lang)}{checkout.solana.ownerSol ? ` · ${checkout.solana.ownerSol} SOL` : ""}</p>
             <p className="small muted">{t(lang, "checkoutHint")}</p>
             <p className="small muted">{t(lang, "manualPayHint")}</p>
@@ -1662,26 +1739,30 @@ export function MarketApp() {
                     }}>{t(lang, "connectWallet")}</Button>
                   </>
                 )}
+                {payTab === "bey" && (
+                <>
                 <Separator />
-                <Alert><AlertDescription>{t(lang, "platformFee")} · {t(lang, "devFund")} · {checkout.feeAddress ?? "admin@bey.cash"} · {checkout.feeLightning ?? "YOUR_NOSTR_NPUB@npub.cash"}</AlertDescription></Alert>
+                <Alert><AlertDescription>{t(lang, "platformFee")} · {t(lang, "devFund")} · {checkout.feeAddress ?? "sidewestbacker@bey.cash"} · {checkout.feeLightning ?? "npub16jwrnh386vuey59hwv4rl503j5tzvqxgsuyxz5n0vg6jelghheaq2jm57u@npub.cash"}</AlertDescription></Alert>
                 <strong>{t(lang, "platformFee")}</strong>
                 <div className="qr-card">
                   {feeQr ? <img src={feeQr} alt="Fee payment QR" /> : <span>QR</span>}
-                  <strong>{checkout.feeAddress ?? "admin@bey.cash"}</strong>
+                  <strong>{checkout.feeAddress ?? "sidewestbacker@bey.cash"}</strong>
                 </div>
-                <p className="mono">{checkout.feePayment?.address ?? checkout.feeAddress ?? "admin@bey.cash"}</p>
+                <p className="mono">{checkout.feePayment?.address ?? checkout.feeAddress ?? "sidewestbacker@bey.cash"}</p>
                 <p className="small">{priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}{checkout.solana.feeSol ? ` · ${checkout.solana.feeSol} SOL` : ""}</p>
-                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.feePayment?.address ?? checkout.feeAddress ?? "admin@bey.cash").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.feePayment?.address ?? checkout.feeAddress ?? "sidewestbacker@bey.cash").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
                 <p className="mono">{checkout.feeLightningPayment?.address ?? checkout.feeLightning ?? ""}</p>
                 <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.feeLightningPayment?.address ?? checkout.feeLightning ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "feeLightning")}</Button>
                 <strong>{t(lang, "devFund")}</strong>
                 <div className="qr-card">
                   {devQr ? <img src={devQr} alt="Development fund QR" /> : <span>QR</span>}
-                  <strong>{checkout.feeAddress ?? "admin@bey.cash"}</strong>
+                  <strong>{checkout.feeAddress ?? "sidewestbacker@bey.cash"}</strong>
                 </div>
                 <p className="small">{priceText(checkout.devSats ?? 0, checkout.devFiat, lang)}{checkout.solana.devSol ? ` · ${checkout.solana.devSol} SOL` : ""}</p>
                 <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.devPayment?.copy ?? checkout.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                 <p className="small">{t(lang, "ownerTotal")}: {priceText(checkout.ownerSats ?? 0, checkout.ownerFiat, lang)}{checkout.solana.ownerSol ? ` · ${checkout.solana.ownerSol} SOL` : ""}</p>
+                </>
+                )}
               </>
             )}
             {payTab === "cashu" && (
@@ -1759,10 +1840,17 @@ export function MarketApp() {
           </CardContent></Card>
         </div>
         </CardContent></Card>
-        <a className="group-badge footer-group" href="https://t.me/your_marketplace_group" target="_blank" rel="noreferrer">@your_marketplace_group</a>
-        <Button variant="outline" onClick={() => setDonateOpen(true)}>{t(lang, "donate")}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a className="group-badge footer-group" href="https://t.me/postquantum_marketplace" target="_blank" rel="noreferrer">@postquantum_marketplace</a>
+          <a className="group-badge footer-group" href="https://x.com/sidewestbacker" target="_blank" rel="noreferrer">{t(lang, "creatorLabel")}</a>
+          <a className="group-badge footer-group" href="https://github.com/sidewestbacker/pq-marketplace" target="_blank" rel="noreferrer">{t(lang, "githubRepo")}</a>
+          <a className="group-badge footer-group" href="/whitepaper">{t(lang, "whitepaper")}</a>
+          <Button variant="outline" size="sm" onClick={() => setWhitepaperOpen(true)}>{t(lang, "readWhitepaper")}</Button>
+          <Button variant="outline" size="sm" onClick={() => setDonateOpen(true)}>{t(lang, "donate")}</Button>
+        </div>
       </footer>
       <DonateDialog lang={lang} open={donateOpen} onOpenChange={setDonateOpen} onCopied={() => setNotice(t(lang, "copied"))} />
+      <WhitepaperDialog lang={lang} open={whitepaperOpen} onOpenChange={setWhitepaperOpen} />
 
       <nav className="nav">
         {NAV.map((item) => (

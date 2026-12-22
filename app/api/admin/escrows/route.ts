@@ -84,9 +84,9 @@ export async function GET(request: Request) {
     balanceSol = await solNativeBalance(wallet.solanaAddress);
     const sol = Number(balanceSol);
     const [eur, usd, pln] = await Promise.all([
-      fetch("https://api.coinbase.com/v2/prices/SOL-EUR/spot").then((res) => res.json() as Promise<{ data?: { amount?: string } }>),
-      fetch("https://api.coinbase.com/v2/prices/SOL-USD/spot").then((res) => res.json() as Promise<{ data?: { amount?: string } }>),
-      fetch("https://api.coinbase.com/v2/prices/SOL-PLN/spot").then((res) => res.json() as Promise<{ data?: { amount?: string } }>),
+      fetch("https://api.coinbase.com/v2/prices/SOL-EUR/spot", { signal: AbortSignal.timeout(4000) }).then((res) => res.json() as Promise<{ data?: { amount?: string } }>),
+      fetch("https://api.coinbase.com/v2/prices/SOL-USD/spot", { signal: AbortSignal.timeout(4000) }).then((res) => res.json() as Promise<{ data?: { amount?: string } }>),
+      fetch("https://api.coinbase.com/v2/prices/SOL-PLN/spot", { signal: AbortSignal.timeout(4000) }).then((res) => res.json() as Promise<{ data?: { amount?: string } }>),
     ]);
     const eurPrice = Number(eur.data?.amount);
     const usdPrice = Number(usd.data?.amount);
@@ -157,17 +157,23 @@ export async function POST(request: Request) {
     if (action === "custom_split") {
       if (escrow.funding_method !== "solana") return json({ error: "invalid_method" }, 400);
       if (escrow.state !== "funded_locked" && escrow.state !== "delivered" && escrow.state !== "disputed") return json({ error: "invalid_status" }, 400);
-      const sellerLamports = BigInt(String(body?.sellerLamports ?? "0"));
-      const feeLamports = BigInt(String(body?.feeLamports ?? "0"));
-      const devLamports = BigInt(String(body?.devLamports ?? "0"));
-      const refundLamports = BigInt(String(body?.refundLamports ?? "0"));
-      if (sellerLamports < 0n || feeLamports < 0n || devLamports < 0n || refundLamports < 0n) return json({ error: "invalid_amount" }, 400);
+      const parseLamports = (raw: unknown): bigint => {
+        const s = String(raw ?? "").trim();
+        if (!s) return 0n;
+        if (!/^\d+$/.test(s)) throw new Error("invalid_amount");
+        return BigInt(s);
+      };
+      const sellerLamports = parseLamports(body?.sellerLamports);
+      const feeLamports = parseLamports(body?.feeLamports);
+      const devLamports = parseLamports(body?.devLamports);
+      const refundLamports = parseLamports(body?.refundLamports);
       if (sellerLamports + feeLamports + devLamports + refundLamports <= 0n) return json({ error: "invalid_amount" }, 400);
+      const nextState = refundLamports > 0n && sellerLamports === 0n ? "refunded" : "released";
       const locked = await sql<{ id: string }>(
         `update escrows set state = $2, payout_status = 'releasing', updated_at = now()
          where id = $1 and state in ('funded_locked', 'delivered', 'disputed')
          returning id`,
-        [escrow.id, refundLamports > 0n && sellerLamports === 0n ? "refunded" : "released"],
+        [escrow.id, nextState],
       );
       if (!locked[0]) return json({ error: "invalid_status" }, 409);
       const { customSplitSolana } = await import("@/lib/fee-settlement");
@@ -179,10 +185,14 @@ export async function POST(request: Request) {
         await sql("update escrows set payout_status = 'payout_failed', payout_error = $2, updated_at = now() where id = $1", [escrow.id, message.slice(0, 300)]);
         throw error;
       }
-      const nextState = refundLamports > 0n && sellerLamports === 0n ? "refunded" : "released";
+      const nextPayoutStatus = nextState === "refunded" ? "refund_sent" : "auto_settled";
+      await sql(
+        `update escrows set payout_status = $2, released_at = case when $3 = 'released' then now() else released_at end, refunded_at = case when $3 = 'refunded' then now() else refunded_at end, updated_at = now() where id = $1`,
+        [escrow.id, nextPayoutStatus, nextState],
+      );
       await sql("update orders set status = $2, updated_at = now() where id = $1", [orderId, nextState]);
       await auditAdmin(admin.actor, "escrow_custom_split", orderId, note || signature);
-      return json({ ok: true, status: refundLamports > 0n && sellerLamports === 0n ? "refunded" : "released", signature, solscan: `https://solscan.io/tx/${signature}` });
+      return json({ ok: true, status: nextState, signature, solscan: `https://solscan.io/tx/${signature}` });
     }
     if (action === "retry_payout") {
       const status = await retrySolanaPayout(escrow);

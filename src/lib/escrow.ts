@@ -264,8 +264,15 @@ export async function refundEscrow(escrow: EscrowRow, actorId: string | null) {
     await adjustSats(current.buyer_id, Number(current.price_sats), "escrow", "escrow_refund", current.order_id, "Cashu refund");
     refundStatus = "auto_settled";
   } else if (current.funding_method === "solana") {
-    const { settleSolanaRefund } = await import("./fee-settlement");
-    refundStatus = (await settleSolanaRefund(current)).status;
+    try {
+      const { settleSolanaRefund } = await import("./fee-settlement");
+      refundStatus = (await settleSolanaRefund(current)).status;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "refund_failed";
+      await sql("update escrows set payout_error = $2, updated_at = now() where id = $1", [current.id, message.slice(0, 300)]);
+      await addEvent(current.id, actorId, "refund_failed", "refunded", "refunded", message.slice(0, 300));
+      refundStatus = "refund_failed";
+    }
   }
   await sql(
     "update escrows set payout_status = $2, updated_at = now() where id = $1 and payout_status = 'refunding'",
@@ -366,7 +373,7 @@ export async function fundEscrow(escrow: EscrowRow, buyerId: string, method: str
     });
     if (!mode) throw new Error("payment_unverified");
     await sql(
-      `update escrows set solana_funding_mode = $2, seller_lamports = $3, fee_lamports = $4, dev_lamports = $5, escrow_solana_address = coalesce(escrow_solana_address, $6), updated_at = now() where id = $1`,
+      `update escrows set solana_funding_mode = $2, seller_lamports = $3, fee_lamports = $4, dev_lamports = $5, escrow_solana_address = $6, updated_at = now() where id = $1`,
       [escrow.id, mode, split.sellerLamports.toString(), split.feeLamports.toString(), split.devLamports.toString(), escrowWallet.solanaAddress],
     );
     if (mode === "split") {
@@ -388,7 +395,7 @@ export async function fundEscrow(escrow: EscrowRow, buyerId: string, method: str
           escrowId: escrow.id,
           amountSats: Number(escrow.dev_sats ?? 0),
           rail: "solana",
-          destination: adminAddress,
+          destination: devAddress,
           proof,
           solAmount: formatChainAmount(split.devLamports.toString(), 9),
           status: "auto_settled",
@@ -528,7 +535,7 @@ export async function escrowWallets() {
 export async function ensureChainQuote(escrow: EscrowRow): Promise<{ solanaLamports: string }> {
   const wallet = await escrowWallets();
   await sql(
-    `update escrows set escrow_solana_address = coalesce(escrow_solana_address, $2), updated_at = now()
+    `update escrows set escrow_solana_address = case when state = 'awaiting_funding' then $2 else coalesce(escrow_solana_address, $2) end, updated_at = now()
      where id = $1 and state in ('awaiting_funding', 'payment_submitted')`,
     [escrow.id, wallet.solanaAddress],
   );

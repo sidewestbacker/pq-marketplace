@@ -208,7 +208,11 @@ export async function settleSolanaRelease(escrow: EscrowRow): Promise<{ status: 
     "select solana_lamports, seller_lamports, fee_lamports, dev_lamports, solana_funding_mode from escrows where id = $1",
     [escrow.id],
   );
-  const total = BigInt(quote[0]?.solana_lamports || "0");
+  let total = BigInt(quote[0]?.solana_lamports || "0");
+  if (total <= 0n && Number(escrow.price_sats) > 0) {
+    const fallback = await quoteChainAmounts(Number(escrow.price_sats));
+    total = BigInt(fallback.solanaLamports);
+  }
   const split = splitLamports(total, Number(escrow.fee_sats), Number(escrow.price_sats), Number(escrow.dev_sats ?? 0));
   const sellerLamports = BigInt(quote[0]?.seller_lamports || split.sellerLamports.toString());
   const feeLamports = BigInt(quote[0]?.fee_lamports || split.feeLamports.toString());
@@ -274,7 +278,7 @@ export async function settleSolanaRefund(escrow: EscrowRow): Promise<{ status: s
   const buyer = await ensureCustomerWallets(escrow.buyer_id);
   const deposit = await sql<{ escrow_solana_address: string | null }>("select escrow_solana_address from escrows where id = $1", [escrow.id]);
   try {
-    const signature = await sweepEscrowSplit([{ destination: buyer.solanaAddress, lamports: refundLamports }], escrow.order_id, deposit[0]?.escrow_solana_address);
+    const signature = await sweepEscrowSplit([{ destination: buyer.solanaAddress, lamports: refundLamports }], escrow.order_id, deposit[0]?.escrow_solana_address, { deductFeeOnRefund: true });
     await sql("update escrows set payout_tx = $2, refund_tx = $2, payout_error = null, updated_at = now() where id = $1", [escrow.id, signature]);
     await addPayoutEvent(escrow, "solana_refund", `${signature} · ${solscanTxUrl(signature)}`);
     return { status: "refund_sent", signature, error: null };

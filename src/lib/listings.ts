@@ -27,6 +27,9 @@ export type ListingRow = {
   cashu_request: string | null;
   payment_uri: string | null;
   group_id: string | null;
+  meetup_lat?: number | null;
+  meetup_lng?: number | null;
+  meetup_label?: string | null;
   group_name: string | null;
   featured: boolean;
   seller_pqm: string | number | null;
@@ -85,6 +88,9 @@ export async function mapListing(row: ListingRow) {
     paymentUri: row.payment_uri,
     groupId: row.group_id,
     groupName: row.group_name,
+    meetupLat: row.meetup_lat !== null && row.meetup_lat !== undefined ? Number(row.meetup_lat) : null,
+    meetupLng: row.meetup_lng !== null && row.meetup_lng !== undefined ? Number(row.meetup_lng) : null,
+    meetupLabel: row.meetup_label ?? null,
     featured: Boolean(row.featured) || tier === "founder" || tier === "council" || tier === "sovereign",
     createdAt: row.created_at,
     seller: {

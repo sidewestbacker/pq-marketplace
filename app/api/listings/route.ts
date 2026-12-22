@@ -105,10 +105,17 @@ export async function POST(request: Request) {
 
   const type = "physical";
   const category = "general";
-  const titlePl = cleanText(body.titlePl, 120) || cleanText(body.titleEn, 120);
-  const titleEn = cleanText(body.titleEn, 120) || titlePl;
-  const descriptionPl = cleanMultiline(body.descriptionPl, 2000) || cleanMultiline(body.descriptionEn, 2000);
-  const descriptionEn = cleanMultiline(body.descriptionEn, 2000) || descriptionPl;
+  const singleTitle = cleanText(body.title, 120);
+  const singleDesc = cleanMultiline(body.description, 2000);
+  const titlePl = singleTitle || cleanText(body.titlePl, 120) || cleanText(body.titleEn, 120);
+  const titleEn = singleTitle || cleanText(body.titleEn, 120) || titlePl;
+  const descriptionPl = singleDesc || cleanMultiline(body.descriptionPl, 2000) || cleanMultiline(body.descriptionEn, 2000);
+  const descriptionEn = singleDesc || cleanMultiline(body.descriptionEn, 2000) || descriptionPl;
+  const rawLat = body.meetupLat !== undefined && body.meetupLat !== null && body.meetupLat !== "" ? Number(body.meetupLat) : null;
+  const rawLng = body.meetupLng !== undefined && body.meetupLng !== null && body.meetupLng !== "" ? Number(body.meetupLng) : null;
+  const meetupLat = rawLat !== null && Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90 ? rawLat : null;
+  const meetupLng = rawLng !== null && Number.isFinite(rawLng) && rawLng >= -180 && rawLng <= 180 ? rawLng : null;
+  const meetupLabel = meetupLat !== null && meetupLng !== null ? (cleanText(body.meetupLabel, 180) || null) : null;
   const priceSats = parsePriceSats(body.priceSats);
   const photoUrl = cleanText(body.photoUrl, 450_000);
   if (titlePl.length < 3) return json({ error: "invalid_title" }, 400);
@@ -153,11 +160,13 @@ export async function POST(request: Request) {
     `insert into listings (
       id, seller_id, type, category, title_pl, title_en, description_pl, description_en, price_sats, photo_url,
       delivery_note, item_condition, location, shipping, turnaround, scope,
-      lightning_address, cashu_mint, cashu_request, payment_uri, auto_post, city, region, group_id, lightning_pay
+      lightning_address, cashu_mint, cashu_request, payment_uri, auto_post, city, region, group_id, lightning_pay,
+      meetup_lat, meetup_lng, meetup_label
     ) values (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
       $11,$12,$13,$14,$15,$16,
-      $17,$18,$19,$20,$21,$22,$23,$24,$25
+      $17,$18,$19,$20,$21,$22,$23,$24,$25,
+      $26,$27,$28
     )`,
     [
       id,
@@ -185,6 +194,9 @@ export async function POST(request: Request) {
       place.region,
       groupId,
       lightningPay,
+      meetupLat,
+      meetupLng,
+      meetupLabel,
     ],
   );
 

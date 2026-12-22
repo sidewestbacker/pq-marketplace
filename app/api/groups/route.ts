@@ -34,6 +34,9 @@ export async function GET(request: Request) {
     region: string;
     city: string;
     telegram_url: string | null;
+    country_code?: string | null;
+    country_name?: string | null;
+    country_flag?: string | null;
     verified: boolean;
     member_count: string;
     listing_count: string;
@@ -61,6 +64,9 @@ export async function GET(request: Request) {
         region: row.region,
         city: row.city,
         telegramUrl: row.telegram_url,
+        countryCode: row.country_code ?? null,
+        countryName: row.country_name ?? null,
+        countryFlag: row.country_flag ?? null,
         verified: Boolean(row.verified),
         memberCount: Number(row.member_count),
         listingCount: Number(row.listing_count),
@@ -91,11 +97,14 @@ export async function POST(request: Request) {
   const place = await rememberLocation(requestedRegion, requestedCity);
   if (!place) return json({ error: "location_required" }, 400);
   if (!(await allowRateDb(`group:${user.id}`, 8, 60 * 60_000))) return json({ error: "rate_limited" }, 429);
+  const countryCode = cleanText(body.countryCode, 8).toUpperCase() || null;
+  const countryName = cleanText(body.countryName, 64) || null;
+  const countryFlag = cleanText(body.countryFlag, 16) || null;
   const id = newId("grp");
   await sql(
-    `insert into sales_groups (id, creator_id, name, description, region, city, category, telegram_url)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [id, user.id, name, description, place.region, place.city, category, telegramUrl || null],
+    `insert into sales_groups (id, creator_id, name, description, region, city, category, telegram_url, country_code, country_name, country_flag)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [id, user.id, name, description, place.region, place.city, category, telegramUrl || null, countryCode, countryName, countryFlag],
   );
   await sql("insert into sales_group_members (group_id, user_id) values ($1, $2)", [id, user.id]);
   return json({ id });

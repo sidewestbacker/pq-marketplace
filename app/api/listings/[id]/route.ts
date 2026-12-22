@@ -63,13 +63,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     await sql("update listings set status = $2, type = 'physical', updated_at = now() where id = $1", [id, body.status]);
   }
 
-  const titleSource = body.titlePl !== undefined || body.titleEn !== undefined
-    ? cleanText(body.titlePl, 120) || cleanText(body.titleEn, 120)
+  const titleSource = body.title !== undefined || body.titlePl !== undefined || body.titleEn !== undefined
+    ? cleanText(body.title, 120) || cleanText(body.titlePl, 120) || cleanText(body.titleEn, 120)
     : null;
   if (titleSource !== null && titleSource.length < 3) return json({ error: "invalid_title" }, 400);
   const titlePl = titleSource;
-  const descriptionSource = body.descriptionPl !== undefined || body.descriptionEn !== undefined
-    ? cleanMultiline(body.descriptionPl, 2000) || cleanMultiline(body.descriptionEn, 2000)
+  const descriptionSource = body.description !== undefined || body.descriptionPl !== undefined || body.descriptionEn !== undefined
+    ? cleanMultiline(body.description, 2000) || cleanMultiline(body.descriptionPl, 2000) || cleanMultiline(body.descriptionEn, 2000)
     : null;
   if (descriptionSource !== null && descriptionSource.length < 3) return json({ error: "invalid_description" }, 400);
   const priceSats = body.priceSats !== undefined ? parsePriceSats(body.priceSats) : null;
@@ -156,6 +156,14 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     ],
   );
   const rows = await sql<ListingRow>(`${LISTING_SELECT} where l.id = $1`, [id]);
+  if (body.meetupLat !== undefined || body.meetupLng !== undefined || body.meetupLabel !== undefined) {
+    const rawLat = body.meetupLat !== null && body.meetupLat !== "" && body.meetupLat !== undefined ? Number(body.meetupLat) : null;
+    const rawLng = body.meetupLng !== null && body.meetupLng !== "" && body.meetupLng !== undefined ? Number(body.meetupLng) : null;
+    const mLat = rawLat !== null && Number.isFinite(rawLat) && rawLat >= -90 && rawLat <= 90 ? rawLat : null;
+    const mLng = rawLng !== null && Number.isFinite(rawLng) && rawLng >= -180 && rawLng <= 180 ? rawLng : null;
+    const mLabel = mLat !== null && mLng !== null ? (cleanText(body.meetupLabel, 180) || null) : null;
+    await sql("update listings set meetup_lat = $2, meetup_lng = $3, meetup_label = $4, updated_at = now() where id = $1", [id, mLat, mLng, mLabel]);
+  }
   return json({ listing: await mapListing(rows[0]) });
 }
 

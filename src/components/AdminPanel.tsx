@@ -296,7 +296,7 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
               <Card key={String(key)}><CardHeader><span className="small muted">{t(lang, key as Parameters<typeof t>[1])}</span><strong>{String(value ?? 0)}</strong></CardHeader></Card>
             ))}
           </div>
-          <p className="small muted">{String(overview?.feeAddress ?? "admin@bey.cash")}</p>
+          <p className="small muted">{String(overview?.feeAddress ?? "sidewestbacker@bey.cash")}</p>
           {can("view_wallets") ? walletsBoard : null}
         </div>
       )}
@@ -312,6 +312,15 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
               <p className="small">{t(lang, "escrowKeyStatus")}: {String(escrowConsole?.status ?? "AWAITING_KEY")}</p>
               <p className="small">{t(lang, "escrowPublicAddress")}</p>
               <p className="mono">{String(escrowConsole?.address ?? "—")}</p>
+              <div className="flex flex-wrap gap-2">
+                {escrowConsole?.address ? (
+                  <>
+                    <Button variant="outline" size="sm" onClick={() => navigator.clipboard.writeText(String(escrowConsole.address)).then(() => onNotice(t(lang, "copied")))}>{t(lang, "copyAddress")}</Button>
+                    <a className="group-badge" href={`https://solscan.io/account/${String(escrowConsole.address)}`} target="_blank" rel="noreferrer">{t(lang, "solscanLink")}</a>
+                  </>
+                ) : null}
+                <Button variant="outline" size="sm" onClick={() => loadEscrows().catch((err: Error) => onError(err.message))}>{t(lang, "refreshBalance")}</Button>
+              </div>
               <p className="small">{t(lang, "escrowLiveBalance")}: {String(escrowConsole?.balanceSol ?? "—")} SOL{escrowConsole?.balanceFiat ? ` · ${formatFiat(escrowConsole.balanceFiat as FiatQuote)}` : ""}</p>
               <p className="small">{t(lang, "feeWallet")}: <span className="mono">{String(escrowConsole?.feeWallet ?? "—")}</span></p>
               <p className="small">{t(lang, "devFundWallet")}: <span className="mono">{String(escrowConsole?.devWallet ?? "—")}</span></p>
@@ -493,7 +502,7 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
                 <Card><CardHeader><span className="small muted">{t(lang, "ownerTotal")}</span><strong>{String(((fees?.vault ?? {}) as Record<string, unknown>).ownerTotalSats ?? 0)} sats</strong>{((fees?.vault ?? {}) as Record<string, unknown>).ownerFiat ? <span className="small muted">{formatFiat(((fees?.vault ?? {}) as Record<string, unknown>).ownerFiat as FiatQuote)}</span> : null}{((fees?.vault ?? {}) as Record<string, unknown>).ownerSol ? <span className="small muted">{String(((fees?.vault ?? {}) as Record<string, unknown>).ownerSol)} SOL</span> : null}</CardHeader></Card>
                 <Card><CardHeader><span className="small muted">Cashu</span><strong>{String(((fees?.vault ?? {}) as Record<string, unknown>).cashuVaultSats ?? 0)} sats</strong></CardHeader></Card>
               </div>
-              <p className="small">{String(fees?.feeAddress ?? "admin@bey.cash")} · {String(fees?.feePercent ?? 10)}% + {String(fees?.devPercent ?? 2)}%</p>
+              <p className="small">{String(fees?.feeAddress ?? "sidewestbacker@bey.cash")} · {String(fees?.feePercent ?? 10)}% + {String(fees?.devPercent ?? 2)}%</p>
               <Label>{t(lang, "adminSolanaAddress")}<Input value={adminSolana} onChange={(e) => setAdminSolana(e.target.value)} /></Label>
               <div className="row">
                 <Button onClick={() => api("/api/admin/fees", { method: "POST", body: JSON.stringify({ action: "set_admin_solana", address: adminSolana }) }).then(refresh).catch((err: Error) => onError(err.message))}>{t(lang, "saveAdminSolana")}</Button>
@@ -564,9 +573,12 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
               <p className="small">{t(lang, "paymentMethod")}: {methodLabel(selected.fundingMethod)}</p>
               <p className="small">{String(selected.priceSats)} sats{selected.fiat ? ` · ${formatFiat(selected.fiat as FiatQuote)}` : ""}</p>
               <p className="small">{t(lang, "sellerShare")}: {String(selected.sellerSats)} sats{selected.sellerFiat ? ` · ${formatFiat(selected.sellerFiat as FiatQuote)}` : ""}{selected.sellerSol ? ` · ${String(selected.sellerSol)} SOL` : ""}</p>
-              <p className="small">{t(lang, "platformFee")}: {String(selected.feeSats)} sats{selected.feeFiat ? ` · ${formatFiat(selected.feeFiat as FiatQuote)}` : ""}{selected.feeSol ? ` · ${String(selected.feeSol)} SOL` : ""} → admin@bey.cash</p>
-              <p className="small">{t(lang, "devFund")}: {String(selected.devSats ?? 0)} sats{selected.devFiat ? ` · ${formatFiat(selected.devFiat as FiatQuote)}` : ""}{selected.devSol ? ` · ${String(selected.devSol)} SOL` : ""} → admin@bey.cash</p>
+              <p className="small">{t(lang, "platformFee")}: {String(selected.feeSats)} sats{selected.feeFiat ? ` · ${formatFiat(selected.feeFiat as FiatQuote)}` : ""}{selected.feeSol ? ` · ${String(selected.feeSol)} SOL` : ""} → {selected.fundingMethod === "solana" ? String(escrowConsole?.feeWallet ?? selected.feeAddress ?? "—") : String(selected.feeAddress ?? "sidewestbacker@bey.cash")}</p>
+              <p className="small">{t(lang, "devFund")}: {String(selected.devSats ?? 0)} sats{selected.devFiat ? ` · ${formatFiat(selected.devFiat as FiatQuote)}` : ""}{selected.devSol ? ` · ${String(selected.devSol)} SOL` : ""} → {selected.fundingMethod === "solana" ? String(escrowConsole?.devWallet ?? escrowConsole?.feeWallet ?? "—") : String(selected.feeAddress ?? "sidewestbacker@bey.cash")}</p>
               <p className="small">{t(lang, "ownerTotal")}: {String(Number(selected.feeSats ?? 0) + Number(selected.devSats ?? 0))} sats{selected.ownerFiat ? ` · ${formatFiat(selected.ownerFiat as FiatQuote)}` : ""}{selected.ownerSol ? ` · ${String(selected.ownerSol)} SOL` : ""}</p>
+              {selected.escrowSolanaAddress ? <p className="small mono">{t(lang, "escrowPublicAddress")}: {String(selected.escrowSolanaAddress)}</p> : null}
+              {selected.payoutStatus ? <p className="small">Payout: <Badge variant={selected.payoutStatus === "auto_settled" || selected.payoutStatus === "refund_sent" ? "success" : "warning"}>{String(selected.payoutStatus)}</Badge></p> : null}
+              {selected.payoutError ? <p className="small error">{String(selected.payoutError)}</p> : null}
               <p className="mono">{t(lang, "paymentProof")}: {String(selected.paymentProof ?? selected.fundingRef ?? "—")}</p>
               {selected.fundingSolscan ? <a href={String(selected.fundingSolscan)} target="_blank" rel="noreferrer">{t(lang, "solscanLink")}</a> : null}
               {selected.payoutSolscan ? <a href={String(selected.payoutSolscan)} target="_blank" rel="noreferrer">{t(lang, "solscanLink")} · {t(lang, "releaseOnChain")}</a> : null}
@@ -578,7 +590,7 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
                   <Input value={customSplit.feeLamports} onChange={(e) => setCustomSplit({ ...customSplit, feeLamports: e.target.value })} placeholder="10% lamports" />
                   <Input value={customSplit.devLamports} onChange={(e) => setCustomSplit({ ...customSplit, devLamports: e.target.value })} placeholder="2% lamports" />
                   <Input value={customSplit.refundLamports} onChange={(e) => setCustomSplit({ ...customSplit, refundLamports: e.target.value })} placeholder="refund lamports" />
-                  <Button variant="outline" onClick={() => api("/api/admin/escrows", { method: "POST", body: JSON.stringify({ orderId: selected.orderId, action: "custom_split", ...customSplit, note: actionNote }) }).then(() => loadEscrows()).catch((err: Error) => onError(err.message))}>{t(lang, "customSplit")}</Button>
+                  <Button variant="outline" onClick={() => api("/api/admin/escrows", { method: "POST", body: JSON.stringify({ orderId: selected.orderId, action: "custom_split", ...customSplit, note: actionNote }) }).then(() => { setCustomSplit({ sellerLamports: "", feeLamports: "", devLamports: "", refundLamports: "" }); setSelected(null); return loadEscrows(); }).catch((err: Error) => onError(err.message))}>{t(lang, "customSplit")}</Button>
                 </div>
               )}
               <strong>{t(lang, "auditTimeline")}</strong>
