@@ -339,7 +339,7 @@ export async function confirmManualPayment(escrow: EscrowRow, actorId: string | 
 export async function fundEscrow(escrow: EscrowRow, buyerId: string, method: string, proof: string) {
   if (escrow.buyer_id !== buyerId) throw new Error("forbidden");
   if (!canSubmitPayment(escrow.state)) throw new Error("invalid_status");
-  if (method === "bey" || method === "lightning" || method === "manual") {
+  if (method === "bey" || method === "lightning" || method === "manual" || method === "xmr" || method === "btc") {
     await submitManualPayment(escrow, buyerId, method, proof);
     return;
   }

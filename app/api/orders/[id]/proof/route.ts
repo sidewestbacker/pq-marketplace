@@ -13,7 +13,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params;
   const body = await readBody(request).catch(() => null);
   const method =
-    body?.method === "cashu" || body?.method === "solana" || body?.method === "lightning" || body?.method === "bey" || body?.method === "manual"
+    body?.method === "cashu" || body?.method === "solana" || body?.method === "lightning" || body?.method === "bey" || body?.method === "manual" || body?.method === "xmr" || body?.method === "btc"
       ? body.method
       : body?.method === "evm"
         ? ""

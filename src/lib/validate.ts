@@ -107,3 +107,19 @@ export function safeTelegramUsername(value: string | null | undefined): string |
   if (!value) return null;
   return /^[A-Za-z0-9_]{5,32}$/.test(value) ? value : null;
 }
+
+export function normalizeXmrAddress(value: string): string | null {
+  const raw = value.trim().replace(/^monero:/i, "").split("?")[0]?.trim() ?? "";
+  if (!raw) return "";
+  if (/^[48][1-9A-HJ-NP-Za-km-z]{94}$/.test(raw)) return raw;
+  if (/^4[1-9A-HJ-NP-Za-km-z]{105}$/.test(raw)) return raw;
+  return null;
+}
+
+export function normalizeBtcAddress(value: string): string | null {
+  const raw = value.trim().replace(/^bitcoin:/i, "").split("?")[0]?.trim() ?? "";
+  if (!raw) return "";
+  if (/^(bc1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{25,87})$/i.test(raw)) return raw.toLowerCase();
+  if (/^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(raw)) return raw;
+  return null;
+}

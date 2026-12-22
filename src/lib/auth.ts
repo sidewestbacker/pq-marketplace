@@ -22,6 +22,8 @@ export type SessionUser = {
   cashuMint: string | null;
   cashuRequest: string | null;
   nostrNip05: string | null;
+  xmrAddress: string | null;
+  btcAddress: string | null;
   defaultCity: string | null;
   defaultRegion: string | null;
   language: string | null;
@@ -40,6 +42,8 @@ type UserRow = {
   cashu_mint: string | null;
   cashu_request: string | null;
   nostr_nip05: string | null;
+  xmr_address?: string | null;
+  btc_address?: string | null;
   default_city: string | null;
   default_region: string | null;
   language: string | null;
@@ -61,6 +65,8 @@ function mapUser(row: UserRow, kind: "telegram" | "web"): SessionUser {
     cashuMint: row.cashu_mint,
     cashuRequest: row.cashu_request,
     nostrNip05: row.nostr_nip05,
+    xmrAddress: row.xmr_address ?? null,
+    btcAddress: row.btc_address ?? null,
     defaultCity: row.default_city,
     defaultRegion: row.default_region,
     language: row.language,
@@ -104,8 +110,8 @@ export async function readSession(): Promise<SessionUser | null> {
   return mapUser(row, "telegram");
 }
 
-export const RESERVED_HANDLES = new Set(["admin", "yourmarketbot", "your_marketplace_group"]);
-export const RESERVED_BEY_ADDRESSES = new Set(["admin@bey.cash", "pay@bey.cash"]);
+export const RESERVED_HANDLES = new Set(["sidewestbacker", "pqmarketbot", "postquantum_marketplace"]);
+export const RESERVED_BEY_ADDRESSES = new Set(["sidewestbacker@bey.cash", "pay@bey.cash"]);
 
 export function reservedBeyAddress(value: string | null | undefined): boolean {
   return RESERVED_BEY_ADDRESSES.has((value ?? "").trim().toLowerCase()) || reservedPaymentDestination(value);
@@ -272,6 +278,8 @@ export function publicUser(user: SessionUser) {
     cashuMintUrl: user.cashuMint,
     cashuAddress: user.cashuRequest,
     nostrNip05: user.nostrNip05,
+    xmrAddress: user.xmrAddress,
+    btcAddress: user.btcAddress,
     lightningAddressVerified: false,
     nostrNip05Verified: false,
     defaultCity: user.defaultCity,

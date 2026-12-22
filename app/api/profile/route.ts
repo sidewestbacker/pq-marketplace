@@ -1,7 +1,7 @@
 import { publicUser, reservedBeyAddress, reservedIdentity } from "@/lib/auth";
 import { isResponse, json, readBody, requireUser } from "@/lib/http";
 import { sql } from "@/lib/db";
-import { cleanText, isLightningAddress, mintForLightningPay, normalizeBeyAddress, normalizeLightningPay } from "@/lib/validate";
+import { cleanText, isLightningAddress, mintForLightningPay, normalizeBeyAddress, normalizeBtcAddress, normalizeLightningPay, normalizeXmrAddress } from "@/lib/validate";
 import { isOnlinePlace, normalizePlace } from "@/lib/cities";
 import { rememberLocation } from "@/lib/locations";
 import { ensureCustomerWallets } from "@/lib/wallets";
@@ -61,7 +61,7 @@ export async function PATCH(request: Request) {
   if (!body) return json({ error: "invalid_body" }, 400);
   const language = body.language === undefined ? null : normalizeLang(body.language);
   if (body.language !== undefined && !language) return json({ error: "invalid_language" }, 400);
-  const profileKeys = ["displayName", "lightningAddress", "beyWalletAddress", "ecashAddress", "lightningPay", "cashuMint", "cashuMintUrl", "cashuRequest", "cashuAddress", "nostrNip05", "defaultCity", "defaultRegion"];
+  const profileKeys = ["displayName", "lightningAddress", "beyWalletAddress", "ecashAddress", "lightningPay", "cashuMint", "cashuMintUrl", "cashuRequest", "cashuAddress", "nostrNip05", "xmrAddress", "btcAddress", "defaultCity", "defaultRegion"];
   const languageOnly = language !== null && profileKeys.every((key) => body[key] === undefined);
   if (languageOnly) {
     await sql("update users set language = $2 where id = $1", [user.id, language]);
@@ -76,6 +76,8 @@ export async function PATCH(request: Request) {
   const cashuMint = mintForLightningPay(lightningPay || "") || (user.cashuMint ?? "");
   const cashuRequest = lightningAddress?.startsWith("npub1") ? lightningAddress : (user.cashuRequest ?? "");
   const nostrNip05 = body.nostrNip05 === undefined ? user.nostrNip05 ?? "" : cleanText(body.nostrNip05, 120).toLowerCase();
+  const xmrAddress = body.xmrAddress === undefined ? user.xmrAddress ?? "" : normalizeXmrAddress(cleanText(body.xmrAddress, 180));
+  const btcAddress = body.btcAddress === undefined ? user.btcAddress ?? "" : normalizeBtcAddress(cleanText(body.btcAddress, 140));
   const displayName = cleanText(body.displayName, 80);
   const wantsLocation = body.defaultCity !== undefined || body.defaultRegion !== undefined;
   const requestedRegion = body.defaultRegion === undefined ? user.defaultRegion ?? "" : normalizePlace(body.defaultRegion);
@@ -93,6 +95,8 @@ export async function PATCH(request: Request) {
   if (displayName && reservedIdentity(displayName)) return json({ error: "reserved_handle" }, 409);
   if (lightningAddress === null) return json({ error: "invalid_lightning" }, 400);
   if (lightningPay === null) return json({ error: "invalid_lightning_pay" }, 400);
+  if (xmrAddress === null) return json({ error: "invalid_xmr_address" }, 400);
+  if (btcAddress === null) return json({ error: "invalid_btc_address" }, 400);
   if (paymentSave && (!lightningAddress || !lightningPay)) return json({ error: "payment_addresses_required" }, 400);
   if (reservedBeyAddress(lightningAddress) || reservedBeyAddress(lightningPay) || reservedBeyAddress(nostrNip05)) return json({ error: "reserved_address" }, 409);
   if (lightningAddress) {
@@ -116,11 +120,13 @@ export async function PATCH(request: Request) {
       cashu_mint = nullif($5, ''),
       cashu_request = nullif($6, ''),
       nostr_nip05 = nullif($7, ''),
-      default_city = case when $8::boolean then nullif($9, '') else default_city end,
-      default_region = case when $8::boolean then nullif($10, '') else default_region end,
-      language = coalesce($11, language)
+      xmr_address = nullif($8, ''),
+      btc_address = nullif($9, ''),
+      default_city = case when $10::boolean then nullif($11, '') else default_city end,
+      default_region = case when $10::boolean then nullif($12, '') else default_region end,
+      language = coalesce($13, language)
      where id = $1`,
-    [user.id, displayName, lightningAddress, lightningPay, cashuMint, cashuRequest, nostrNip05, wantsLocation, place?.city ?? "", place?.region ?? "", language],
+    [user.id, displayName, lightningAddress, lightningPay, cashuMint, cashuRequest, nostrNip05, xmrAddress, btcAddress, wantsLocation, place?.city ?? "", place?.region ?? "", language],
   );
   const rows = await sql<{
     id: string;
@@ -133,6 +139,8 @@ export async function PATCH(request: Request) {
     cashu_mint: string | null;
     cashu_request: string | null;
     nostr_nip05: string | null;
+    xmr_address?: string | null;
+    btc_address?: string | null;
     default_city: string | null;
     default_region: string | null;
     language: string | null;
@@ -151,6 +159,8 @@ export async function PATCH(request: Request) {
       cashuMint: row.cashu_mint,
       cashuRequest: row.cashu_request,
       nostrNip05: row.nostr_nip05,
+      xmrAddress: row.xmr_address ?? null,
+      btcAddress: row.btc_address ?? null,
       defaultCity: row.default_city,
       defaultRegion: row.default_region,
       language: row.language,

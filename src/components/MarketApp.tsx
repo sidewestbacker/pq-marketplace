@@ -10,6 +10,8 @@ import { FaqPanel } from "@/components/FaqPanel";
 import { DonateDialog } from "@/components/DonateDialog";
 import { WhitepaperDialog } from "@/components/WhitepaperDialog";
 import { MeetupMapPicker, MeetupMapPreview } from "@/components/MeetupMapPicker";
+import { ConnectedWalletPanel } from "@/components/ConnectedWalletPanel";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -107,6 +109,8 @@ type User = {
   cashuMint: string | null;
   cashuRequest: string | null;
   nostrNip05: string | null;
+  xmrAddress?: string | null;
+  btcAddress?: string | null;
   defaultCity: string | null;
   defaultRegion: string | null;
   language: string | null;
@@ -114,7 +118,7 @@ type User = {
 };
 type RegionCount = { name: string; count: number };
 type CityCount = { region: string; name: string; count: number };
-type PayTab = "bey" | "cashu" | "solana";
+type PayTab = "bey" | "cashu" | "solana" | "xmr" | "btc";
 type PayQuote = { address: string; amountSats: number; qrPayload: string; copy: string; deepLink: string };
 type Checkout = {
   orderId: string;
@@ -142,6 +146,10 @@ type Checkout = {
   devPayment?: PayQuote;
   devLightningPayment?: PayQuote;
   cashu: { request: string; qrPayload: string; deepLink: string; mint: string | null; address?: string | null; copy: string };
+  cakeWallet?: {
+    xmr: { address: string | null; amount: string; uri: string | null; fiat: Fiat };
+    btc: { address: string | null; amount: string; uri: string | null; fiat: Fiat };
+  };
   solana: { address: string; amount?: string | null; feeAmount?: string | null; feeSol?: string | null; devSol?: string | null; ownerSol?: string | null; totalAmount?: string | null; amountSats?: number; feeSats?: number; devSats?: number; adminAddress?: string | null; devAddress?: string | null; status?: string | null; live?: boolean; reference?: string | null; memo?: string | null; qrPayload: string; deepLink: string; copy: string };
 };
 type WalletView = {
@@ -269,6 +277,33 @@ function tierLabel(lang: Lang, tier?: string) {
   return t(lang, "tierStandard");
 }
 
+type LeaderboardGroup = {
+  rank: number;
+  id: string;
+  name: string;
+  city: string;
+  region: string;
+  countryCode?: string | null;
+  countryName?: string | null;
+  countryFlag?: string | null;
+  telegramUrl?: string | null;
+  activeListings: number;
+  memberCount: number;
+  completedOrders: number;
+  volumeSats: number;
+  fiat: Fiat;
+};
+type LeaderboardVolumeUser = {
+  rank: number;
+  id: string;
+  displayName: string;
+  username: string | null;
+  city: string | null;
+  region: string | null;
+  orderCount: number;
+  volumeSats: number;
+  fiat: Fiat;
+};
 type LeaderboardHolder = {
   rank: number;
   id: string;
@@ -423,7 +458,7 @@ export function MarketApp() {
   const [error, setError] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [profileForm, setProfileForm] = useState({ displayName: "", lightningAddress: "", lightningPay: "", nostrNip05: "", defaultRegion: "", defaultCity: "" });
+  const [profileForm, setProfileForm] = useState({ displayName: "", lightningAddress: "", lightningPay: "", nostrNip05: "", xmrAddress: "", btcAddress: "", defaultRegion: "", defaultCity: "" });
   const [donateOpen, setDonateOpen] = useState(false);
   const [whitepaperOpen, setWhitepaperOpen] = useState(false);
   const [saveAddressesToProfile, setSaveAddressesToProfile] = useState(true);
@@ -451,6 +486,9 @@ export function MarketApp() {
   const [claimOutputs, setClaimOutputs] = useState("");
   const [pqm, setPqm] = useState<{ balance: number; tier: string; progress: number; founderMin: number; nextTier?: string | null; nextMin?: number | null; qualified?: boolean; remaining?: number; internal?: number; solana?: number } | null>(null);
   const [holders, setHolders] = useState<LeaderboardHolder[]>([]);
+  const [topGroups, setTopGroups] = useState<LeaderboardGroup[]>([]);
+  const [topUsers, setTopUsers] = useState<LeaderboardVolumeUser[]>([]);
+  const [rankSubTab, setRankSubTab] = useState<"groups" | "volume" | "pqm">("groups");
   const [leaderMe, setLeaderMe] = useState<LeaderboardMe | null>(null);
   const [leaderEmpty, setLeaderEmpty] = useState(true);
   const [walletFrozen, setWalletFrozen] = useState(false);
@@ -513,7 +551,9 @@ export function MarketApp() {
   }
 
   async function refreshLeaderboard(live = false) {
-    const data = await api<{ holders: LeaderboardHolder[]; me: LeaderboardMe | null; empty: boolean }>(`/api/pqm/leaderboard${live ? "?refresh=1" : ""}`);
+    const data = await api<{ topGroups?: LeaderboardGroup[]; topUsers?: LeaderboardVolumeUser[]; holders: LeaderboardHolder[]; me: LeaderboardMe | null; empty: boolean }>(`/api/pqm/leaderboard${live ? "?refresh=1" : ""}`);
+    setTopGroups(data.topGroups ?? []);
+    setTopUsers(data.topUsers ?? []);
     setHolders(data.holders);
     setLeaderMe(data.me);
     setLeaderEmpty(data.empty);
@@ -541,6 +581,8 @@ export function MarketApp() {
       lightningAddress: data.user.lightningAddress ?? "",
       lightningPay: data.user.lightningPay ?? "",
       nostrNip05: data.user.nostrNip05 ?? "",
+      xmrAddress: data.user.xmrAddress ?? "",
+      btcAddress: data.user.btcAddress ?? "",
       defaultRegion: data.user.defaultRegion ?? "",
       defaultCity: data.user.defaultCity ?? "",
     });
@@ -702,6 +744,8 @@ export function MarketApp() {
     const payload =
       payTab === "bey" ? checkout?.sellerPayment?.qrPayload
       : payTab === "cashu" ? checkout?.cashu.qrPayload
+      : payTab === "xmr" ? checkout?.cakeWallet?.xmr.uri
+      : payTab === "btc" ? checkout?.cakeWallet?.btc.uri
       : checkout?.solana.qrPayload;
     if (!payload) setQr("");
     else QRCode.toDataURL(payload, { margin: 2, width: 480, color: { dark: "#000000", light: "#ffffff" } }).then(setQr).catch(() => setQr(""));
@@ -1212,36 +1256,90 @@ export function MarketApp() {
         <section className="stack panel">
           <h2>{t(lang, "leaderboard")}</h2>
           <p className="small muted">{t(lang, "leaderboardHint")}</p>
-          <Alert><AlertDescription>{t(lang, "pqmComingSoon")}</AlertDescription></Alert>
-          <Button variant="outline" onClick={() => refreshLeaderboard(true).then(() => user ? refreshProfile() : undefined).catch((err: Error) => setError(err.message))}>{t(lang, "refreshPqm")}</Button>
-          {leaderMe && (
-            <Card><CardContent className="stack pad">
-              <strong>{t(lang, "yourRank")}</strong>
-              {leaderMe.qualified ? (
-                <span className="status">#{leaderMe.rank} · {tierLabel(lang, leaderMe.tier)} · {leaderMe.total} PQM</span>
-              ) : (
-                <>
-                  <span className="status">{t(lang, "unranked")}</span>
-                  <span className="small">{t(lang, "pqmNeeded")}: {leaderMe.remaining} PQM</span>
-                  <div className="progress"><span style={{ width: `${leaderMe.progress}%` }} /></div>
-                </>
+          <Tabs value={rankSubTab} onValueChange={(v) => setRankSubTab(v as "groups" | "volume" | "pqm")}>
+            <TabsList className="grid w-full grid-cols-3">
+              <TabsTrigger value="groups">{t(lang, "rankTabGroups")}</TabsTrigger>
+              <TabsTrigger value="volume">{t(lang, "rankTabUsers")}</TabsTrigger>
+              <TabsTrigger value="pqm">{t(lang, "rankTabPqm")}</TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="groups" className="stack">
+              {topGroups.length === 0 && <p className="muted">{t(lang, "rankGroupsEmpty")}</p>}
+              {topGroups.map((group) => (
+                <Card key={group.id} className={`rank-card ${group.rank <= 3 ? `rank-${group.rank}` : ""}`}>
+                  <CardContent className="stack pad">
+                    <div className="meta">
+                      <strong className="rank-badge">#{group.rank}</strong>
+                      <span className="status">
+                        {group.countryFlag ? `${group.countryFlag} ` : ""}
+                        {group.countryName || group.region}
+                      </span>
+                    </div>
+                    <strong>{group.name}</strong>
+                    <span className="city-pill">{locationLabel(group.region, group.city, lang)}</span>
+                    <span>
+                      {t(lang, "rankVolume")}: <strong>{priceText(group.volumeSats, group.fiat, lang)}</strong>
+                    </span>
+                    <span className="small muted">
+                      {t(lang, "rankOrders")}: {group.completedOrders} · {t(lang, "rankListings")}: {group.activeListings} · {t(lang, "rankMembers")}: {group.memberCount}
+                    </span>
+                  </CardContent>
+                </Card>
+              ))}
+            </TabsContent>
+
+            <TabsContent value="volume" className="stack">
+              {topUsers.length === 0 && <p className="muted">{t(lang, "rankUsersEmpty")}</p>}
+              {topUsers.map((entry) => (
+                <Card key={entry.id} className={`rank-card ${entry.rank <= 3 ? `rank-${entry.rank}` : ""}`}>
+                  <CardContent className="stack pad">
+                    <div className="meta">
+                      <strong className="rank-badge">#{entry.rank}</strong>
+                      <span className="status">{t(lang, "rankOrders")}: {entry.orderCount}</span>
+                    </div>
+                    <strong>{entry.displayName}{entry.username ? ` · @${entry.username}` : ""}</strong>
+                    <span className="city-pill">{locationLabel(entry.region, entry.city, lang)}</span>
+                    <span>
+                      {t(lang, "rankVolume")}: <strong>{priceText(entry.volumeSats, entry.fiat, lang)}</strong>
+                    </span>
+                  </CardContent>
+                </Card>
+              ))}
+            </TabsContent>
+
+            <TabsContent value="pqm" className="stack">
+              <Alert><AlertDescription>{t(lang, "pqmComingSoon")}</AlertDescription></Alert>
+              <Button variant="outline" onClick={() => refreshLeaderboard(true).then(() => user ? refreshProfile() : undefined).catch((err: Error) => setError(err.message))}>{t(lang, "refreshPqm")}</Button>
+              {leaderMe && (
+                <Card><CardContent className="stack pad">
+                  <strong>{t(lang, "yourRank")}</strong>
+                  {leaderMe.qualified ? (
+                    <span className="status">#{leaderMe.rank} · {tierLabel(lang, leaderMe.tier)} · {leaderMe.total} PQM</span>
+                  ) : (
+                    <>
+                      <span className="status">{t(lang, "unranked")}</span>
+                      <span className="small">{t(lang, "pqmNeeded")}: {leaderMe.remaining} PQM</span>
+                      <div className="progress"><span style={{ width: `${leaderMe.progress}%` }} /></div>
+                    </>
+                  )}
+                  <span className="small">{t(lang, "pqmInternal")}: {leaderMe.internal} · {t(lang, "pqmSolana")}: {leaderMe.solana}</span>
+                </CardContent></Card>
               )}
-              <span className="small">{t(lang, "pqmInternal")}: {leaderMe.internal} · {t(lang, "pqmSolana")}: {leaderMe.solana}</span>
-            </CardContent></Card>
-          )}
-          {leaderEmpty && <p className="muted">{t(lang, "leaderboardEmpty")}</p>}
-          {holders.map((holder) => (
-            <Card key={holder.id} className={`rank-card ${holder.rank <= 3 ? `rank-${holder.rank}` : ""}`}><CardContent className="stack pad">
-              <div className="meta">
-                <strong className="rank-badge">#{holder.rank}</strong>
-                <span className="status">{tierLabel(lang, holder.tier)}{holder.topTen ? ` · ${t(lang, "topTen")}` : ""}</span>
-              </div>
-              <strong>{holder.displayName}{holder.username ? ` · @${holder.username}` : ""}</strong>
-              <span className="city-pill">{locationLabel(holder.region, holder.city, lang)}</span>
-              <span>{t(lang, "pqmTotal")}: {holder.total} PQM</span>
-              <span className="small muted">{t(lang, "pqmSolana")}: {holder.solana} · {t(lang, "pqmInternal")}: {holder.internal}</span>
-            </CardContent></Card>
-          ))}
+              {leaderEmpty && <p className="muted">{t(lang, "leaderboardEmpty")}</p>}
+              {holders.map((holder) => (
+                <Card key={holder.id} className={`rank-card ${holder.rank <= 3 ? `rank-${holder.rank}` : ""}`}><CardContent className="stack pad">
+                  <div className="meta">
+                    <strong className="rank-badge">#{holder.rank}</strong>
+                    <span className="status">{tierLabel(lang, holder.tier)}{holder.topTen ? ` · ${t(lang, "topTen")}` : ""}</span>
+                  </div>
+                  <strong>{holder.displayName}{holder.username ? ` · @${holder.username}` : ""}</strong>
+                  <span className="city-pill">{locationLabel(holder.region, holder.city, lang)}</span>
+                  <span>{t(lang, "pqmTotal")}: {holder.total} PQM</span>
+                  <span className="small muted">{t(lang, "pqmSolana")}: {holder.solana} · {t(lang, "pqmInternal")}: {holder.internal}</span>
+                </CardContent></Card>
+              ))}
+            </TabsContent>
+          </Tabs>
         </section>
       )}
 
@@ -1543,7 +1641,19 @@ export function MarketApp() {
             }}>{t(lang, "savePaymentAddresses")}</Button>
           </div>
           <label>{t(lang, "unverifiedPayment")} · NIP-05<Input value={profileForm.nostrNip05} onChange={(e) => setProfileForm({ ...profileForm, nostrNip05: e.target.value })} /></label>
+          <label>{t(lang, "xmrAddressLabel")}<Input value={profileForm.xmrAddress} onChange={(e) => setProfileForm({ ...profileForm, xmrAddress: e.target.value })} placeholder={t(lang, "xmrAddressPlaceholder")} /></label>
+          <label>{t(lang, "btcAddressLabel")}<Input value={profileForm.btcAddress} onChange={(e) => setProfileForm({ ...profileForm, btcAddress: e.target.value })} placeholder={t(lang, "btcAddressPlaceholder")} /></label>
           <Button onClick={() => api("/api/profile", { method: "PATCH", body: JSON.stringify({ ...profileForm, language: lang }) }).then(() => Promise.all([refreshProfile(), refreshLocations()])).then(() => setNotice(t(lang, "profileSaved"))).catch((err: Error) => setError(err.message))}>{t(lang, "save")}</Button>
+
+          <ConnectedWalletPanel
+            lang={lang}
+            marketplaceSolanaAddress={wallet?.solanaAddress}
+            xmrAddress={user.xmrAddress}
+            btcAddress={user.btcAddress}
+            rates={rates}
+            onNotice={setNotice}
+            onError={setError}
+          />
 
           <div className="card pad stack">
             <h3>{t(lang, "wallet")}</h3>
@@ -1587,7 +1697,7 @@ export function MarketApp() {
 
           <div className="card pad stack">
             <h3>{t(lang, "botPanel")}</h3>
-            <p className="small muted">@PQMarketBot · @postquantum_marketplace · {String(bot?.chatId ?? "GROUP_CHAT_ID")}</p>
+            <p className="small muted">@PQMarketBot · @postquantum_marketplace · {String(bot?.chatId ?? "-1000000000000")}</p>
             <p className="small">{t(lang, "botToken")}: {bot?.botConfigured ? t(lang, "configured") : t(lang, "missingSample")}</p>
             <p className="small">{t(lang, "webhookSecret")}: {bot?.webhookSecretConfigured ? t(lang, "configured") : t(lang, "missing")}</p>
             <p className="small mono">{t(lang, "webhook")}: {String((bot?.webhook as { url?: string } | null)?.url || t(lang, "notRegistered"))}</p>
@@ -1682,6 +1792,8 @@ export function MarketApp() {
             <div className="tabs">
               <button className={payTab === "bey" ? "on" : ""} onClick={() => { setPayTab("bey"); setProof(""); }}>Bey Wallet</button>
               <button className={payTab === "solana" ? "on" : ""} onClick={() => { setPayTab("solana"); setProof(""); }}>Solana</button>
+              <button className={payTab === "xmr" ? "on" : ""} onClick={() => { setPayTab("xmr"); setProof(""); }}>{t(lang, "cakeXmrTab")}</button>
+              <button className={payTab === "btc" ? "on" : ""} onClick={() => { setPayTab("btc"); setProof(""); }}>{t(lang, "cakeBtcTab")}</button>
               <button className={payTab === "cashu" ? "on" : ""} onClick={() => { setPayTab("cashu"); setProof(""); }}>Cashu</button>
             </div>
             {payTab !== "cashu" && (
@@ -1730,13 +1842,72 @@ export function MarketApp() {
                     <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.solana.copy).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                     <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.solana.qrPayload).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
                     <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.solana.deepLink}>{t(lang, "openWallet")}</a>
-                    <Button onClick={() => {
-                      if (!checkout.solana.amount) return;
-                      import("@/lib/solana-wallet").then(({ sendSolanaPayment }) => sendSolanaPayment(checkout.solana.address, checkout.solana.totalAmount ?? checkout.solana.amount ?? "", checkout.solana.memo ?? checkout.orderId, checkout.solana.reference ?? "")).then((signature) => {
-                        setProof(signature);
-                        return submitProof("solana", signature);
-                      }).catch((err: Error) => setError(err.message === "wallet_missing" ? "wallet_missing" : err.message));
-                    }}>{t(lang, "connectWallet")}</Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button onClick={() => {
+                        if (!checkout.solana.amount) return;
+                        import("@/lib/solana-wallet").then(({ sendSolanaPayment }) => sendSolanaPayment(checkout.solana.address, checkout.solana.totalAmount ?? checkout.solana.amount ?? "", checkout.solana.memo ?? checkout.orderId, checkout.solana.reference ?? "", undefined, "backpack")).then((signature) => {
+                          setProof(signature);
+                          return submitProof("solana", signature);
+                        }).catch((err: Error) => setError(err.message === "wallet_missing" ? "wallet_missing" : err.message));
+                      }}>{t(lang, "connectBackpackSol")}</Button>
+                      <Button variant="outline" onClick={() => {
+                        if (!checkout.solana.amount) return;
+                        import("@/lib/solana-wallet").then(({ sendSolanaPayment }) => sendSolanaPayment(checkout.solana.address, checkout.solana.totalAmount ?? checkout.solana.amount ?? "", checkout.solana.memo ?? checkout.orderId, checkout.solana.reference ?? "", undefined, "auto")).then((signature) => {
+                          setProof(signature);
+                          return submitProof("solana", signature);
+                        }).catch((err: Error) => setError(err.message === "wallet_missing" ? "wallet_missing" : err.message));
+                      }}>{t(lang, "phantomSolflare")}</Button>
+                    </div>
+                  </>
+                )}
+                {payTab === "xmr" && (
+                  <>
+                    <p className="small">
+                      <strong>{checkout.cakeWallet?.xmr.amount ?? "—"} XMR</strong> · {formatFiat(checkout.cakeWallet?.xmr.fiat ?? checkout.fiat)}
+                    </p>
+                    {!checkout.cakeWallet?.xmr.address ? (
+                      <p className="small muted">{t(lang, "sellerXmrMissing")}</p>
+                    ) : (
+                      <>
+                        <div className="qr-card">
+                          {qr ? <img src={qr} alt="Cake Wallet XMR QR" /> : <span>QR</span>}
+                          <strong>Cake Wallet · XMR</strong>
+                        </div>
+                        <p className="mono">{checkout.cakeWallet.xmr.address}</p>
+                        <div className="flex flex-wrap gap-2">
+                          <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.cakeWallet.xmr.uri ?? `monero:${checkout.cakeWallet.xmr.address}`}>
+                            {t(lang, "openInCakeWallet")}
+                          </a>
+                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.xmr.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyAddress")}</Button>
+                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.xmr.uri ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyUri")}</Button>
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+                {payTab === "btc" && (
+                  <>
+                    <p className="small">
+                      <strong>{checkout.cakeWallet?.btc.amount ?? "—"} BTC</strong> · {formatFiat(checkout.cakeWallet?.btc.fiat ?? checkout.fiat)}
+                    </p>
+                    {!checkout.cakeWallet?.btc.address ? (
+                      <p className="small muted">{t(lang, "sellerBtcMissing")}</p>
+                    ) : (
+                      <>
+                        <div className="qr-card">
+                          {qr ? <img src={qr} alt="Cake Wallet BTC QR" /> : <span>QR</span>}
+                          <strong>Cake Wallet · BTC</strong>
+                        </div>
+                        <p className="mono">{checkout.cakeWallet.btc.address}</p>
+                        <div className="flex flex-wrap gap-2">
+                          <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.cakeWallet.btc.uri ?? `bitcoin:${checkout.cakeWallet.btc.address}`}>
+                            {t(lang, "openInCakeWallet")}
+                          </a>
+                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.btc.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyAddress")}</Button>
+                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.btc.uri ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyUri")}</Button>
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
                 {payTab === "bey" && (
@@ -1803,6 +1974,12 @@ export function MarketApp() {
               <>
                 <label>{t(lang, "solanaSig")}<Input value={proof} onChange={(e) => setProof(e.target.value)} /></label>
                 <Button onClick={() => submitProof("solana").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</Button>
+              </>
+            )}
+            {(payTab === "xmr" || payTab === "btc") && (
+              <>
+                <label>{t(lang, "cakeTxReference")}<Input value={proof} onChange={(e) => setProof(e.target.value)} /></label>
+                <Button onClick={() => submitProof(payTab).catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</Button>
               </>
             )}
             {payTab === "bey" && (

@@ -2,6 +2,7 @@ import { requireUser, isResponse, json } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { quoteLightning } from "@/lib/lnurl";
 import { fiatForSats, getRates } from "@/lib/rates";
+import { btcFromSats, cakeBitcoinUri, cakeMoneroUri, xmrFromSats } from "@/lib/money";
 import { splitFromStored } from "@/lib/fees";
 import { ensureChainQuote, ensureEscrow, ensureSolanaReference, escrowWallets, publicEscrow } from "@/lib/escrow";
 import { formatChainAmount, solanaPayUri, splitLamports } from "@/lib/payment-verify";
@@ -56,14 +57,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     "select lightning_address, lightning_pay, cashu_mint, cashu_request from listings where id = $1",
     [order.listing_id],
   );
-  const seller = await sql<{ lightning_address: string | null; lightning_pay: string | null; cashu_mint: string | null; cashu_request: string | null }>(
-    "select lightning_address, lightning_pay, cashu_mint, cashu_request from users where id = $1",
+  const seller = await sql<{ lightning_address: string | null; lightning_pay: string | null; cashu_mint: string | null; cashu_request: string | null; xmr_address?: string | null; btc_address?: string | null }>(
+    "select lightning_address, lightning_pay, cashu_mint, cashu_request, xmr_address, btc_address from users where id = $1",
     [order.seller_id],
   );
   const sellerEcash = (listings[0]?.lightning_address || seller[0]?.lightning_address || "").trim();
   const sellerLightning = (listings[0]?.lightning_pay || seller[0]?.lightning_pay || "").trim().toLowerCase();
   const sellerCashuMint = (listings[0]?.cashu_mint || seller[0]?.cashu_mint || "").trim();
   const sellerCashuAddress = (listings[0]?.cashu_request || seller[0]?.cashu_request || sellerEcash).trim();
+  const sellerXmr = (seller[0]?.xmr_address || "").trim();
+  const sellerBtc = (seller[0]?.btc_address || "").trim();
   const escrowWallet = await escrowWallets();
   const adminAddress = await feeWalletAddress();
   const devAddress = await devFundWalletAddress();
@@ -102,7 +105,23 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     : `solana:${escrowWallet.solanaAddress}`;
   const cashuCopy = sellerCashuAddress || sellerCashuMint;
   const rates = await getRates();
+  const xmrAmount = xmrFromSats(split.priceSats, rates);
+  const btcAmount = btcFromSats(split.priceSats);
   return json({
+    cakeWallet: {
+      xmr: {
+        address: sellerXmr || null,
+        amount: xmrAmount,
+        uri: sellerXmr ? cakeMoneroUri(sellerXmr, xmrAmount, `PQM-${order.id}`) : null,
+        fiat: fiatForSats(split.priceSats, rates),
+      },
+      btc: {
+        address: sellerBtc || null,
+        amount: btcAmount,
+        uri: sellerBtc ? cakeBitcoinUri(sellerBtc, btcAmount, `PQM-${order.id}`) : null,
+        fiat: fiatForSats(split.priceSats, rates),
+      },
+    },
     orderId: order.id,
     status: escrow.state,
     priceSats: split.priceSats,
