@@ -27,6 +27,7 @@ import {
   switchToArbitrum,
 } from "@/lib/evm-wallet";
 import { SUPPORT_ARBITRUM_USDC } from "@/lib/donations";
+import { copyToClipboard, openExternalUrl } from "@/lib/telegram-webapp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -232,11 +233,11 @@ export function ConnectedWalletPanel({
 
   const copyText = (value: string) => {
     if (!value) return;
-    navigator.clipboard.writeText(value).then(() => onNotice(t(lang, "copied"))).catch(() => undefined);
+    copyToClipboard(value).then((ok) => { if (ok) onNotice(t(lang, "copied")); }).catch(() => undefined);
   };
 
   return (
-    <div className="stack">
+    <div id="wallet-panel" className="stack">
       {/* Full Solana Wallet Card (Backpack / Phantom / Solflare + Marketplace Solana) */}
       <Card>
         <CardContent className="stack pad">
@@ -277,14 +278,13 @@ export function ConnectedWalletPanel({
                 >
                   {t(lang, "refreshBalance")}
                 </Button>
-                <a
-                  className="group-badge"
-                  href={`https://solscan.io/account/${solState.address}`}
-                  target="_blank"
-                  rel="noreferrer"
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openExternalUrl(`https://solscan.io/account/${solState.address}`)}
                 >
                   {t(lang, "solscanLink")}
-                </a>
+                </Button>
                 {solState.isExternal && (
                   <Button size="sm" variant="outline" onClick={() => handleDisconnectSolana()}>
                     {t(lang, "disconnect")}
@@ -297,9 +297,9 @@ export function ConnectedWalletPanel({
             <div className="stack">
               <p className="small muted">{t(lang, "mobileWalletHint")}</p>
               <div className="flex flex-wrap gap-2">
-                <a className="group-badge" href={backpackDeepLink()} target="_blank" rel="noreferrer">
+                <Button size="sm" variant="outline" onClick={() => openExternalUrl(backpackDeepLink())}>
                   {t(lang, "openBackpackApp")}
-                </a>
+                </Button>
               </div>
               <div className="flex gap-2">
                 <Input
@@ -482,24 +482,19 @@ export function ConnectedWalletPanel({
             </>
           )}
           <Separator />
-          <div className="stack">
+          <div id="cake-pay-panel" className="stack">
             <div className="meta">
               <strong>{t(lang, "cakePayTitle")}</strong>
               <Badge variant="outline">150,000+</Badge>
             </div>
             <p className="small muted">{t(lang, "cakePayHint")}</p>
             <div className="flex flex-wrap gap-2">
-              <a
-                className="group-badge"
-                href="https://cakepay.com"
-                target="_blank"
-                rel="noreferrer"
-              >
+              <Button size="sm" onClick={() => openExternalUrl("https://cakepay.com")}>
                 {t(lang, "cakePayOpen")}
-              </a>
-              <a className="group-badge" href="cakewallet://">
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => openExternalUrl("cakewallet://")}>
                 {t(lang, "cakeLoginOpenApp")}
-              </a>
+              </Button>
             </div>
           </div>
         </CardContent>

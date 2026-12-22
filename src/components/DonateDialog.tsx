@@ -17,6 +17,7 @@ import {
   SUPPORT_SOLANA_USDC,
 } from "@/lib/donations";
 import { t, type Lang } from "@/lib/i18n";
+import { copyToClipboard, openExternalUrl } from "@/lib/telegram-webapp";
 
 function useQr(payload: string) {
   const [src, setSrc] = useState("");
@@ -41,8 +42,7 @@ export function DonateDialog({ lang, open, onOpenChange, onCopied }: { lang: Lan
   const lightningQr = useQr(open ? `lightning:${ADMIN_LIGHTNING}` : "");
 
   async function copy(value: string) {
-    await navigator.clipboard.writeText(value);
-    onCopied();
+    if (await copyToClipboard(value)) onCopied();
   }
 
   return (
@@ -142,9 +142,9 @@ export function DonateDialog({ lang, open, onOpenChange, onCopied }: { lang: Lan
               <Badge variant="outline">XMR · BTC · Lightning</Badge>
             </div>
             <p className="small muted">{t(lang, "cakePaySupportHint")}</p>
-            <a className="group-badge" href="https://cakepay.com" target="_blank" rel="noreferrer">
+            <Button size="sm" variant="outline" onClick={() => openExternalUrl("https://cakepay.com")}>
               {t(lang, "cakePayOpen")}
-            </a>
+            </Button>
           </CardContent>
         </Card>
 

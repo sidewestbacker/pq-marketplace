@@ -12,6 +12,7 @@ import { WhitepaperDialog } from "@/components/WhitepaperDialog";
 import { MeetupMapPicker, MeetupMapPreview } from "@/components/MeetupMapPicker";
 import { ConnectedWalletPanel } from "@/components/ConnectedWalletPanel";
 import { CakeLoginPanel } from "@/components/CakeLoginPanel";
+import { copyToClipboard, openExternalUrl } from "@/lib/telegram-webapp";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -605,11 +606,26 @@ export function MarketApp() {
     applyDocumentLang(initial);
     if (window.matchMedia("(max-width: 900px)").matches) setFiltersOpen(false);
     const params = new URLSearchParams(window.location.search);
-    const startTab = params.get("tab");
-    if (startTab === "sell" || startTab === "orders" || startTab === "profile" || startTab === "communities" || startTab === "ranking" || startTab === "mint" || startTab === "faq" || startTab === "admin") setTab(startTab);
+    const webApp = window.Telegram?.WebApp;
+    const tgStartParam = (webApp?.initDataUnsafe as { start_param?: string } | undefined)?.start_param ?? "";
+    const startTab = params.get("tab") || (tgStartParam.startsWith("tab_") ? tgStartParam.slice(4) : "");
+    const openModal = params.get("open") || (tgStartParam.startsWith("open_") ? tgStartParam.slice(5) : "");
+    if (startTab === "wallet") {
+      setTab("profile");
+      window.setTimeout(() => document.getElementById("wallet-panel")?.scrollIntoView({ behavior: "smooth" }), 450);
+    } else if (startTab === "whitepaper" || openModal === "whitepaper") {
+      setWhitepaperOpen(true);
+    } else if (startTab === "sell" || startTab === "orders" || startTab === "profile" || startTab === "communities" || startTab === "ranking" || startTab === "mint" || startTab === "faq" || startTab === "admin" || startTab === "market") {
+      setTab(startTab);
+    }
+    if (openModal === "support") {
+      setDonateOpen(true);
+    } else if (openModal === "cakepay") {
+      setTab("profile");
+      window.setTimeout(() => document.getElementById("cake-pay-panel")?.scrollIntoView({ behavior: "smooth" }), 450);
+    }
     const listingId = params.get("listing");
     const loginState = params.get("login");
-    const webApp = window.Telegram?.WebApp;
     webApp?.ready?.();
     webApp?.expand?.();
     webApp?.setHeaderColor?.("#09090b");
@@ -1378,8 +1394,8 @@ export function MarketApp() {
                   </div>
                   <p className="mono">{mintQuote.payment?.address ?? mintQuote.feeAddress ?? "sidewestbacker@bey.cash"}</p>
                   <p className="small">{priceText(mintQuote.amount, mintQuote.fiat, lang)}</p>
-                  <Button variant="outline" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.address ?? mintQuote.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
-                  <Button variant="outline" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                  <Button variant="outline" onClick={() => copyToClipboard(mintQuote.payment?.address ?? mintQuote.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                  <Button variant="outline" onClick={() => copyToClipboard(mintQuote.payment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                   <label>{t(lang, "mintReference")}<Input value={mintReference} onChange={(e) => setMintReference(e.target.value)} /></label>
                   <Button onClick={() => api(`/api/mint/quotes/${mintQuote.quote}`, { method: "POST", body: JSON.stringify({ reference: mintReference }) }).then(() => refreshMintQuotes()).then(() => setNotice(t(lang, "paymentSent"))).catch((err: Error) => setError(err.message))}>{t(lang, "submitMintPayment")}</Button>
                   <Button variant="outline" onClick={() => api<{ state: string; paid: boolean }>(`/api/mint/quotes/${mintQuote.quote}`).then(async (state) => {
@@ -1677,7 +1693,7 @@ export function MarketApp() {
             <p className="small">{t(lang, "solBalance")}: {wallet?.solBalance || "—"} SOL</p>
             <p className="small">{t(lang, "pqmSolana")}: {wallet?.pqmSolana ?? 0} PQM</p>
             <p className="small muted">{t(lang, "pqmComingSoon")}</p>
-            <Button variant="outline" onClick={() => navigator.clipboard.writeText(wallet?.solanaAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+            <Button variant="outline" onClick={() => copyToClipboard(wallet?.solanaAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
             <Button onClick={() => refreshWallet(true).catch((err: Error) => setError(err.message))}>{t(lang, "refreshWallet")}</Button>
             <h3>{t(lang, "orderHistory")}</h3>
             {walletHistory.length === 0 && <p className="small muted">{t(lang, "noTransactions")}</p>}
@@ -1837,14 +1853,14 @@ export function MarketApp() {
                     </div>
                     <p className="mono">{checkout.sellerPayment.address}</p>
                     <p className="small">{priceText(checkout.sellerSats ?? 0, checkout.sellerFiat, lang)}</p>
-                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.sellerPayment?.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
-                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.sellerPayment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                    <Button variant="outline" onClick={() => copyToClipboard(checkout.sellerPayment?.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                    <Button variant="outline" onClick={() => copyToClipboard(checkout.sellerPayment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                     <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.sellerPayment.deepLink}>{t(lang, "openWallet")}</a>
                     {checkout.sellerLightningPayment && (
                       <>
                         <strong>{t(lang, "sellerLightning")}</strong>
                         <p className="mono">{checkout.sellerLightningPayment.address}</p>
-                        <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.sellerLightningPayment?.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                        <Button variant="outline" onClick={() => copyToClipboard(checkout.sellerLightningPayment?.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
                       </>
                     )}
                   </>
@@ -1868,8 +1884,8 @@ export function MarketApp() {
                     <p className="small muted">{t(lang, "chainQrHint")}</p>
                     <p className="small mono">{t(lang, "solanaReference")}: {checkout.solana.reference ?? "—"}</p>
                     <p className="small mono">{t(lang, "solanaMemo")}: {checkout.solana.memo ?? checkout.orderId}</p>
-                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.solana.copy).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
-                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.solana.qrPayload).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                    <Button variant="outline" onClick={() => copyToClipboard(checkout.solana.copy).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                    <Button variant="outline" onClick={() => copyToClipboard(checkout.solana.qrPayload).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
                     <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.solana.deepLink}>{t(lang, "openWallet")}</a>
                     <div className="flex flex-wrap gap-2">
                       <Button onClick={() => {
@@ -1907,8 +1923,8 @@ export function MarketApp() {
                           <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.cakeWallet.xmr.uri ?? `monero:${checkout.cakeWallet.xmr.address}`}>
                             {t(lang, "openInCakeWallet")}
                           </a>
-                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.xmr.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyAddress")}</Button>
-                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.xmr.uri ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyUri")}</Button>
+                          <Button variant="outline" onClick={() => copyToClipboard(checkout.cakeWallet?.xmr.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyAddress")}</Button>
+                          <Button variant="outline" onClick={() => copyToClipboard(checkout.cakeWallet?.xmr.uri ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyUri")}</Button>
                         </div>
                       </>
                     )}
@@ -1929,15 +1945,9 @@ export function MarketApp() {
                     </p>
                     <p className="small muted">{t(lang, "cakePaySteps")}</p>
                     <div className="flex flex-wrap gap-2">
-                      <a
-                        className="primary"
-                        style={{ textAlign: "center", textDecoration: "none" }}
-                        href="https://cakepay.com"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
+                      <Button onClick={() => openExternalUrl("https://cakepay.com")}>
                         {t(lang, "cakePayOpen")}
-                      </a>
+                      </Button>
                       <Button
                         variant="outline"
                         onClick={() =>
@@ -1969,8 +1979,8 @@ export function MarketApp() {
                           <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.cakeWallet.btc.uri ?? `bitcoin:${checkout.cakeWallet.btc.address}`}>
                             {t(lang, "openInCakeWallet")}
                           </a>
-                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.btc.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyAddress")}</Button>
-                          <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cakeWallet?.btc.uri ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyUri")}</Button>
+                          <Button variant="outline" onClick={() => copyToClipboard(checkout.cakeWallet?.btc.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyAddress")}</Button>
+                          <Button variant="outline" onClick={() => copyToClipboard(checkout.cakeWallet?.btc.uri ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyUri")}</Button>
                         </div>
                       </>
                     )}
@@ -1987,16 +1997,16 @@ export function MarketApp() {
                 </div>
                 <p className="mono">{checkout.feePayment?.address ?? checkout.feeAddress ?? "sidewestbacker@bey.cash"}</p>
                 <p className="small">{priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}{checkout.solana.feeSol ? ` · ${checkout.solana.feeSol} SOL` : ""}</p>
-                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.feePayment?.address ?? checkout.feeAddress ?? "sidewestbacker@bey.cash").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                <Button variant="outline" onClick={() => copyToClipboard(checkout.feePayment?.address ?? checkout.feeAddress ?? "sidewestbacker@bey.cash").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
                 <p className="mono">{checkout.feeLightningPayment?.address ?? checkout.feeLightning ?? ""}</p>
-                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.feeLightningPayment?.address ?? checkout.feeLightning ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "feeLightning")}</Button>
+                <Button variant="outline" onClick={() => copyToClipboard(checkout.feeLightningPayment?.address ?? checkout.feeLightning ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "feeLightning")}</Button>
                 <strong>{t(lang, "devFund")}</strong>
                 <div className="qr-card">
                   {devQr ? <img src={devQr} alt="Development fund QR" /> : <span>QR</span>}
                   <strong>{checkout.feeAddress ?? "sidewestbacker@bey.cash"}</strong>
                 </div>
                 <p className="small">{priceText(checkout.devSats ?? 0, checkout.devFiat, lang)}{checkout.solana.devSol ? ` · ${checkout.solana.devSol} SOL` : ""}</p>
-                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.devPayment?.copy ?? checkout.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                <Button variant="outline" onClick={() => copyToClipboard(checkout.devPayment?.copy ?? checkout.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                 <p className="small">{t(lang, "ownerTotal")}: {priceText(checkout.ownerSats ?? 0, checkout.ownerFiat, lang)}{checkout.solana.ownerSol ? ` · ${checkout.solana.ownerSol} SOL` : ""}</p>
                 </>
                 )}
@@ -2011,7 +2021,7 @@ export function MarketApp() {
                   <>
                     <strong>{t(lang, "sellerCashuMint")}</strong>
                     <p className="mono">{checkout.cashu.mint}</p>
-                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cashu.mint ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                    <Button variant="outline" onClick={() => copyToClipboard(checkout.cashu.mint ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                   </>
                 )}
                 {checkout.cashu.address && (
@@ -2022,7 +2032,7 @@ export function MarketApp() {
                       <strong>Cashu</strong>
                     </div>
                     <p className="mono">{checkout.cashu.address}</p>
-                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cashu.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                    <Button variant="outline" onClick={() => copyToClipboard(checkout.cashu.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                   </>
                 )}
                 {!checkout.cashu.address && checkout.cashu.mint && (
@@ -2090,9 +2100,9 @@ export function MarketApp() {
         </div>
         </CardContent></Card>
         <div className="flex flex-wrap items-center gap-2">
-          <a className="group-badge footer-group" href="https://t.me/postquantum_marketplace" target="_blank" rel="noreferrer">@postquantum_marketplace</a>
-          <a className="group-badge footer-group" href="https://x.com/sidewestbacker" target="_blank" rel="noreferrer">{t(lang, "creatorLabel")}</a>
-          <a className="group-badge footer-group" href="https://github.com/sidewestbacker/pq-marketplace" target="_blank" rel="noreferrer">{t(lang, "githubRepo")}</a>
+          <button type="button" className="group-badge footer-group" onClick={() => openExternalUrl("https://t.me/postquantum_marketplace")}>@postquantum_marketplace</button>
+          <button type="button" className="group-badge footer-group" onClick={() => openExternalUrl("https://x.com/sidewestbacker")}>{t(lang, "creatorLabel")}</button>
+          <button type="button" className="group-badge footer-group" onClick={() => openExternalUrl("https://github.com/sidewestbacker/pq-marketplace")}>{t(lang, "githubRepo")}</button>
           <a className="group-badge footer-group" href="/whitepaper">{t(lang, "whitepaper")}</a>
           <Button variant="outline" size="sm" onClick={() => setWhitepaperOpen(true)}>{t(lang, "readWhitepaper")}</Button>
           <Button variant="outline" size="sm" onClick={() => setDonateOpen(true)}>{t(lang, "donate")}</Button>

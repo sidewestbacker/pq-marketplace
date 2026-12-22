@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { t, type Lang } from "@/lib/i18n";
+import { copyToClipboard, openExternalUrl } from "@/lib/telegram-webapp";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -188,17 +189,16 @@ export function CakeLoginPanel({ lang, onSuccess, onNotice }: Props) {
               size="sm"
               variant="outline"
               onClick={() =>
-                navigator.clipboard
-                  .writeText(challenge.message)
-                  .then(() => onNotice(t(lang, "copied")))
+                copyToClipboard(challenge.message)
+                  .then((ok) => { if (ok) onNotice(t(lang, "copied")); })
                   .catch(() => undefined)
               }
             >
               {t(lang, "cakeLoginCopyMsg")}
             </Button>
-            <a className="group-badge" href="cakewallet://">
+            <Button size="sm" variant="outline" onClick={() => openExternalUrl("cakewallet://")}>
               {t(lang, "cakeLoginOpenApp")}
-            </a>
+            </Button>
           </div>
 
           <label>
