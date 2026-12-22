@@ -5,10 +5,10 @@ import { LISTING_SELECT, mapListing, type ListingRow } from "@/lib/listings";
 import {
   cleanMultiline,
   cleanText,
-  isCashuRequest,
-  isHttpsUrl,
-  isLightningAddress,
   isPhotoRef,
+  mintForLightningPay,
+  normalizeBeyAddress,
+  normalizeLightningPay,
 } from "@/lib/validate";
 import { isOnlinePlace, normalizePlace } from "@/lib/cities";
 import { rememberLocation } from "@/lib/locations";
@@ -41,8 +41,8 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const user = await requireUser();
   if (isResponse(user)) return user;
   const { id } = await context.params;
-  const existing = await sql<{ seller_id: string; status: string; region: string | null; city: string | null }>(
-    "select seller_id, status, region, city from listings where id = $1",
+  const existing = await sql<{ seller_id: string; status: string; region: string | null; city: string | null; lightning_address: string | null; lightning_pay: string | null }>(
+    "select seller_id, status, region, city, lightning_address, lightning_pay from listings where id = $1",
     [id],
   );
   if (!existing[0] || existing[0].seller_id !== user.id || existing[0].status === "deleted") {
@@ -58,6 +58,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       if (!nextRegion || !nextCity || isOnlinePlace(nextRegion) || isOnlinePlace(nextCity)) {
         return json({ error: "location_required" }, 400);
       }
+      if (!existing[0].lightning_address || !existing[0].lightning_pay) return json({ error: "payment_addresses_required" }, 400);
     }
     await sql("update listings set status = $2, type = 'physical', updated_at = now() where id = $1", [id, body.status]);
   }
@@ -75,13 +76,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   if (body.priceSats !== undefined && priceSats === null) return json({ error: "invalid_price" }, 400);
   const photoUrl = body.photoUrl !== undefined ? cleanText(body.photoUrl, 450_000) : null;
   if (photoUrl && !isPhotoRef(photoUrl)) return json({ error: "invalid_photo" }, 400);
-  const lightningAddress = body.lightningAddress !== undefined ? cleanText(body.lightningAddress, 120).toLowerCase() : null;
-  if (lightningAddress && !isLightningAddress(lightningAddress)) return json({ error: "invalid_lightning" }, 400);
-  if (reservedBeyAddress(lightningAddress)) return json({ error: "reserved_address" }, 409);
-  const cashuMint = body.cashuMint !== undefined ? cleanText(body.cashuMint, 200) : null;
-  if (cashuMint && !isHttpsUrl(cashuMint)) return json({ error: "invalid_mint" }, 400);
-  const cashuRequest = body.cashuRequest !== undefined ? cleanText(body.cashuRequest, 4000) : null;
-  if (cashuRequest && !isCashuRequest(cashuRequest)) return json({ error: "invalid_cashu_request" }, 400);
+  const beyProvided = body.ecashAddress !== undefined || body.beyWalletAddress !== undefined || body.lightningAddress !== undefined;
+  const payProvided = body.lightningPay !== undefined;
+  const lightningAddress = beyProvided ? normalizeBeyAddress(cleanText(body.ecashAddress ?? body.beyWalletAddress ?? body.lightningAddress, 160)) : null;
+  if (beyProvided && lightningAddress === null) return json({ error: "invalid_lightning" }, 400);
+  const lightningPay = payProvided ? normalizeLightningPay(cleanText(body.lightningPay, 180)) : null;
+  if (payProvided && lightningPay === null) return json({ error: "invalid_lightning_pay" }, 400);
+  if ((beyProvided || payProvided) && (!(lightningAddress || existing[0].lightning_address) || !(lightningPay || existing[0].lightning_pay))) {
+    return json({ error: "payment_addresses_required" }, 400);
+  }
+  if (reservedBeyAddress(lightningAddress) || reservedBeyAddress(lightningPay)) return json({ error: "reserved_address" }, 409);
+  const cashuMint = payProvided ? mintForLightningPay(lightningPay || "") : null;
+  const cashuRequest = beyProvided && lightningAddress?.startsWith("npub1") ? lightningAddress : null;
   let region: string | null = null;
   let city: string | null = null;
   if (body.region !== undefined || body.city !== undefined) {
@@ -111,12 +117,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       shipping = coalesce($11, shipping),
       turnaround = coalesce($12, turnaround),
       scope = coalesce($13, scope),
-      lightning_address = coalesce($14, lightning_address),
-      cashu_mint = coalesce($15, cashu_mint),
-      cashu_request = coalesce($16, cashu_request),
+      lightning_address = case when $21::boolean then nullif($14, '') else lightning_address end,
+      cashu_mint = case when $22::boolean then nullif($15, '') else cashu_mint end,
+      cashu_request = case when $23::boolean then nullif($16, '') else cashu_request end,
       city = coalesce($17, city),
       region = coalesce($18, region),
       group_id = case when $19::boolean then $20 else group_id end,
+      lightning_pay = case when $24::boolean then nullif($25, '') else lightning_pay end,
       type = 'physical',
       updated_at = now()
      where id = $1`,
@@ -141,6 +148,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       region,
       body.groupId !== undefined,
       typeof body.groupId === "string" && /^grp_[a-z0-9_]+$/i.test(body.groupId) ? body.groupId : null,
+      beyProvided,
+      payProvided,
+      beyProvided,
+      payProvided,
+      lightningPay,
     ],
   );
   const rows = await sql<ListingRow>(`${LISTING_SELECT} where l.id = $1`, [id]);

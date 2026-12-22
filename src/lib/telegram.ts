@@ -29,7 +29,7 @@ export async function notifyUser(telegramId: string | null, text: string, replyM
   }).catch(() => undefined);
 }
 
-export function appButton(appUrl: string, listingId?: string, lang: Lang = "pl") {
+export function appButton(appUrl: string, listingId?: string, lang: Lang = "de") {
   const url = listingId ? `${appUrl.replace(/\/$/, "")}/?listing=${encodeURIComponent(listingId)}` : appUrl;
   return {
     inline_keyboard: [[

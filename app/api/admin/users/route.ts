@@ -1,10 +1,10 @@
-import { isAdminResponse, json, readBody, requireAdmin } from "@/lib/http";
+import { isAdminResponse, json, readBody, requirePermission } from "@/lib/http";
 import { sql } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_permissions");
   if (isAdminResponse(admin)) return admin;
   const q = (new URL(request.url).searchParams.get("q") ?? "").trim().slice(0, 80);
   const params: unknown[] = [];
@@ -45,7 +45,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("super");
   if (isAdminResponse(admin)) return admin;
   const body = await readBody(request).catch(() => null);
   const id = typeof body?.id === "string" ? body.id : "";

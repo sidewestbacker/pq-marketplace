@@ -18,14 +18,19 @@ export async function requireUser(): Promise<SessionUser | Response> {
   return json({ error: "account_required" }, 401);
 }
 
-export async function requireAdmin(): Promise<import("./admin-auth").AdminSession | Response> {
-  const { readAdmin } = await import("./admin-auth");
-  const admin = await readAdmin();
-  if (admin) return admin;
-  return json({ error: "admin_required" }, 403);
+export async function requireAdmin(): Promise<import("./permissions").StaffContext | Response> {
+  return requirePermission("any");
 }
 
-export function isAdminResponse(value: import("./admin-auth").AdminSession | Response): value is Response {
+export async function requirePermission(permission: import("./permissions").Permission | "any" | "super"): Promise<import("./permissions").StaffContext | Response> {
+  const { resolveStaff, staffCan } = await import("./permissions");
+  const staff = await resolveStaff();
+  if (!staff) return json({ error: "admin_required" }, 403);
+  if (!staffCan(staff, permission)) return json({ error: "forbidden" }, 403);
+  return staff;
+}
+
+export function isAdminResponse(value: import("./permissions").StaffContext | Response): value is Response {
   return value instanceof Response;
 }
 

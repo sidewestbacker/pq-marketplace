@@ -81,7 +81,13 @@ export function solanaWalletAvailable(): boolean {
   return Boolean(provider());
 }
 
-export async function sendSolanaPayment(recipient: string, amountSol: string, memo: string, reference: string): Promise<string> {
+export async function sendSolanaPayment(
+  recipient: string,
+  amountSol: string,
+  memo: string,
+  reference: string,
+  fee?: { address: string; amountSol: string },
+): Promise<string> {
   const wallet = provider();
   if (!wallet) throw new Error("wallet_missing");
   const connected = await wallet.connect();
@@ -98,6 +104,15 @@ export async function sendSolanaPayment(recipient: string, amountSol: string, me
   });
   transfer.keys.push({ pubkey: new PublicKey(reference), isSigner: false, isWritable: false });
   const transaction = new Transaction().add(transfer);
+  if (fee?.address && fee.amountSol) {
+    const feeLamports = Math.round(Number(fee.amountSol) * 1_000_000_000);
+    if (!Number.isFinite(feeLamports) || feeLamports <= 0) throw new Error("invalid_amount");
+    transaction.add(SystemProgram.transfer({
+      fromPubkey: new PublicKey(payerText),
+      toPubkey: new PublicKey(fee.address),
+      lamports: feeLamports,
+    }));
+  }
   transaction.feePayer = new PublicKey(payerText);
   transaction.recentBlockhash = (await connection.getLatestBlockhash("confirmed")).blockhash;
   if (memo) {

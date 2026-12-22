@@ -1,12 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
-import { BOT_USERNAME, GROUP_USERNAME, OWNER_USERNAME, botToken } from "./config";
-import { platformFeeAddress } from "./fees";
+import { BOT_USERNAME, botToken } from "./config";
 import { sql } from "./db";
 import { newId, newSessionId } from "./ids";
 import { detectLang } from "./i18n";
 import { verifyInitData, verifyTelegramLogin, type TelegramProfile } from "./telegram-verify";
 import { ensureCustomerWallets } from "./wallets";
+import { cookieSecure } from "./cookie-secure";
+import { reservedPaymentDestination } from "./donations";
 
 export { verifyInitData, verifyTelegramLogin, type TelegramProfile };
 
@@ -17,6 +18,7 @@ export type SessionUser = {
   displayName: string;
   photoUrl: string | null;
   lightningAddress: string | null;
+  lightningPay: string | null;
   cashuMint: string | null;
   cashuRequest: string | null;
   nostrNip05: string | null;
@@ -34,6 +36,7 @@ type UserRow = {
   display_name: string;
   photo_url: string | null;
   lightning_address: string | null;
+  lightning_pay: string | null;
   cashu_mint: string | null;
   cashu_request: string | null;
   nostr_nip05: string | null;
@@ -54,6 +57,7 @@ function mapUser(row: UserRow, kind: "telegram" | "web"): SessionUser {
     displayName: row.display_name,
     photoUrl: row.photo_url,
     lightningAddress: row.lightning_address,
+    lightningPay: row.lightning_pay ?? null,
     cashuMint: row.cashu_mint,
     cashuRequest: row.cashu_request,
     nostrNip05: row.nostr_nip05,
@@ -77,7 +81,7 @@ export async function setSessionCookie(sessionId: string): Promise<void> {
   jar.set(COOKIE, sessionId, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: await cookieSecure(),
     path: "/",
     maxAge: 14 * 24 * 60 * 60,
   });
@@ -100,11 +104,11 @@ export async function readSession(): Promise<SessionUser | null> {
   return mapUser(row, "telegram");
 }
 
-export const RESERVED_HANDLES = new Set([OWNER_USERNAME.toLowerCase(), BOT_USERNAME.toLowerCase(), GROUP_USERNAME.toLowerCase(), "admin"]);
-export const RESERVED_BEY_ADDRESSES = new Set([platformFeeAddress(), "admin@bey.cash", "pay@bey.cash"]);
+export const RESERVED_HANDLES = new Set(["admin", "yourmarketbot", "your_marketplace_group"]);
+export const RESERVED_BEY_ADDRESSES = new Set(["admin@bey.cash", "pay@bey.cash"]);
 
 export function reservedBeyAddress(value: string | null | undefined): boolean {
-  return RESERVED_BEY_ADDRESSES.has((value ?? "").trim().toLowerCase());
+  return RESERVED_BEY_ADDRESSES.has((value ?? "").trim().toLowerCase()) || reservedPaymentDestination(value);
 }
 
 export function reservedIdentity(value: string | null | undefined): boolean {
@@ -158,7 +162,7 @@ export async function loginTelegramProfile(profile: TelegramProfile): Promise<Se
 
 export async function clearSessionCookie(): Promise<void> {
   const jar = await cookies();
-  jar.set(COOKIE, "", { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 0 });
+  jar.set(COOKIE, "", { httpOnly: true, sameSite: "lax", secure: await cookieSecure(), path: "/", maxAge: 0 });
 }
 
 export async function loginTelegram(initData: string): Promise<SessionUser | null> {
@@ -260,8 +264,13 @@ export function publicUser(user: SessionUser) {
     displayName: user.displayName,
     photoUrl: user.photoUrl,
     lightningAddress: user.lightningAddress,
+    lightningPay: user.lightningPay,
     cashuMint: user.cashuMint,
     cashuRequest: user.cashuRequest,
+    beyWalletAddress: user.lightningAddress,
+    ecashAddress: user.lightningAddress,
+    cashuMintUrl: user.cashuMint,
+    cashuAddress: user.cashuRequest,
     nostrNip05: user.nostrNip05,
     lightningAddressVerified: false,
     nostrNip05Verified: false,

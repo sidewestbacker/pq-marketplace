@@ -28,22 +28,10 @@ export function isHttpsUrl(value: string): boolean {
 export function normalizeTelegramUrl(value: string): string | null {
   const raw = value.trim();
   if (!raw) return "";
-  const compact = raw.replace(/\s+/g, "");
-  if (compact === "@" || /^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)\/?$/i.test(compact)) return "";
-  let candidate = raw;
-  if (candidate.startsWith("@")) candidate = `https://t.me/${candidate.slice(1).replace(/^\/+/, "")}`;
-  else if (/^[A-Za-z0-9_]{2,32}$/.test(candidate)) candidate = `https://t.me/${candidate}`;
-  else if (/^(https?:\/\/)?(www\.)?(t\.me|telegram\.me)(\/|$)/i.test(candidate)) {
-    candidate = candidate.replace(/^http:\/\//i, "https://");
-    if (!/^https:\/\//i.test(candidate)) candidate = `https://${candidate}`;
-  } else {
-    return null;
-  }
+  if (!/^https:\/\/t\.me\/[A-Za-z0-9_+\-/]+(?:\?[A-Za-z0-9_=&%+./-]*)?$/.test(raw)) return null;
   try {
-    const url = new URL(candidate);
-    const host = url.hostname.replace(/^www\./i, "").toLowerCase();
-    if (url.protocol !== "https:" || url.username || url.password) return null;
-    if (host !== "t.me" && host !== "telegram.me") return null;
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.hostname !== "t.me" || url.username || url.password || url.port) return null;
     if (!url.pathname || url.pathname === "/") return null;
     const normalized = `https://t.me${url.pathname}${url.search}`;
     return normalized.length <= 200 ? normalized : null;
@@ -66,6 +54,53 @@ export function isCashuToken(value: string): boolean {
 
 export function isCashuRequest(value: string): boolean {
   return /^creqA[A-Za-z0-9_-]{8,4000}$/.test(value.trim());
+}
+
+export function normalizeBeyAddress(value: string): string | null {
+  const raw = value.trim().replace(/^lightning:/i, "");
+  if (!raw) return "";
+  if (/^npub1[023456789acdefghjklmnpqrstuvwxyz]{20,120}$/i.test(raw)) return raw.toLowerCase();
+  const address = raw.toLowerCase();
+  return isLightningAddress(address) ? address : null;
+}
+
+export function normalizeLightningPay(value: string): string | null {
+  const raw = value.trim().replace(/^lightning:/i, "").toLowerCase();
+  if (!raw) return "";
+  return isLightningAddress(raw) ? raw : null;
+}
+
+export function mintForLightningPay(value: string): string {
+  return value.trim().toLowerCase().endsWith("@npub.cash") ? "https://21mint.me" : "";
+}
+
+export function normalizeMintUrl(value: string): string | null {
+  let raw = value.trim().replace(/\/+$/, "");
+  if (!raw) return "";
+  if (!/^https?:\/\//i.test(raw) && /^[a-z0-9.-]+\.[a-z]{2,}([/:?#].*)?$/i.test(raw)) raw = `https://${raw}`;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password || !url.hostname.includes(".")) return null;
+    const normalized = url.toString().replace(/\/+$/, "");
+    return normalized.length <= 300 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeCashuAddress(value: string): string | null {
+  const raw = value.trim();
+  if (!raw) return "";
+  if (raw.length > 4000 || /[\u0000-\u001f]/.test(raw) || /^(javascript|data|vbscript):/i.test(raw)) return null;
+  if (/^cashu[AB][A-Za-z0-9_-]{20,}$/.test(raw)) return null;
+  if (/^creqA[A-Za-z0-9_-]{8,4000}$/.test(raw)) return raw;
+  if (/^npub1[023456789acdefghjklmnpqrstuvwxyz]{20,120}$/i.test(raw)) return raw;
+  if (/^(02|03)[0-9a-fA-F]{64}$/.test(raw)) return raw;
+  if (/^cashu:[^\s]{2,240}$/i.test(raw)) return raw;
+  if (/^@[A-Za-z0-9._-]{2,64}$/.test(raw)) return raw;
+  if (/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,253}\.[a-z]{2,24}$/i.test(raw)) return raw.toLowerCase();
+  if (/^[A-Za-z0-9][A-Za-z0-9._:@/+~-]{1,180}$/.test(raw)) return raw;
+  return null;
 }
 
 export function safeTelegramUsername(value: string | null | undefined): string | null {

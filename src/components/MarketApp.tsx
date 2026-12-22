@@ -2,12 +2,22 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { detectLang, isLang, langChip, t, type Lang } from "@/lib/i18n";
+import { isLang, langChip, t, type Lang } from "@/lib/i18n";
+import { LangFlag } from "@/components/LangFlag";
 import { isOnlinePlace, locationLabel } from "@/lib/cities";
 import { AdminPanel } from "@/components/AdminPanel";
+import { FaqPanel } from "@/components/FaqPanel";
+import { DonateDialog } from "@/components/DonateDialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
 import { formatFiat, satsFromFiat, type FiatQuote, type SpotRates } from "@/lib/money";
 
-type Tab = "market" | "communities" | "ranking" | "sell" | "orders" | "mint" | "profile" | "admin";
+type Tab = "market" | "communities" | "ranking" | "sell" | "orders" | "mint" | "faq" | "profile" | "admin";
 type Fiat = FiatQuote;
 type Listing = {
   id: string;
@@ -24,7 +34,9 @@ type Listing = {
   region: string | null;
   shipping: string | null;
   lightningAddress: string | null;
+  lightningPay: string | null;
   cashuMint: string | null;
+  cashuRequest: string | null;
   groupId: string | null;
   groupName: string | null;
   featured: boolean;
@@ -34,9 +46,11 @@ type EscrowView = {
   state: string;
   sellerSats: number;
   feeSats: number;
+  devSats?: number;
   feeAddress: string;
   autoReleaseAt: string | null;
   payoutStatus: string | null;
+  payoutError?: string | null;
   disputeReason: string | null;
 };
 type GroupCard = {
@@ -69,13 +83,14 @@ type Order = {
   seller: { name: string; username: string | null };
   escrow?: EscrowView;
   timeline?: Array<{ action: string; to_state: string; detail: string | null; created_at: string }>;
-  split?: { sellerSats: number; feeSats: number; feeAddress: string; sellerFiat?: Fiat; feeFiat?: Fiat };
+  split?: { sellerSats: number; feeSats: number; devSats?: number; feeAddress: string; sellerFiat?: Fiat; feeFiat?: Fiat; devFiat?: Fiat; ownerFiat?: Fiat; sellerSol?: string | null; feeSol?: string | null; devSol?: string | null; ownerSol?: string | null };
 };
 type User = {
   id: string;
   displayName: string;
   username: string | null;
   lightningAddress: string | null;
+  lightningPay: string | null;
   cashuMint: string | null;
   cashuRequest: string | null;
   nostrNip05: string | null;
@@ -95,16 +110,26 @@ type Checkout = {
   fiat: Fiat;
   sellerFiat?: Fiat;
   feeFiat?: Fiat;
+  devFiat?: Fiat;
+  ownerFiat?: Fiat;
   expiresAt: string | null;
   preferredNetwork: "solana";
   sellerSats?: number;
   feeSats?: number;
+  devSats?: number;
+  ownerSats?: number;
   feeAddress?: string;
+  feeLightning?: string;
   sellerBey?: string | null;
+  sellerLightning?: string | null;
   sellerPayment?: PayQuote | null;
+  sellerLightningPayment?: PayQuote | null;
   feePayment?: PayQuote;
-  cashu: { request: string; qrPayload: string; deepLink: string; mint: string | null; copy: string };
-  solana: { address: string; amount?: string | null; amountSats?: number; reference?: string | null; memo?: string | null; qrPayload: string; deepLink: string; copy: string };
+  feeLightningPayment?: PayQuote;
+  devPayment?: PayQuote;
+  devLightningPayment?: PayQuote;
+  cashu: { request: string; qrPayload: string; deepLink: string; mint: string | null; address?: string | null; copy: string };
+  solana: { address: string; amount?: string | null; feeAmount?: string | null; feeSol?: string | null; devSol?: string | null; ownerSol?: string | null; totalAmount?: string | null; amountSats?: number; feeSats?: number; devSats?: number; adminAddress?: string | null; devAddress?: string | null; status?: string | null; live?: boolean; reference?: string | null; memo?: string | null; qrPayload: string; deepLink: string; copy: string };
 };
 type WalletView = {
   solanaAddress: string;
@@ -151,6 +176,7 @@ const emptyForm = {
   city: "",
   shipping: "",
   lightningAddress: "",
+  lightningPay: "",
   cashuMint: "",
   cashuRequest: "",
   paymentUri: "",
@@ -158,8 +184,8 @@ const emptyForm = {
   groupId: "",
 };
 
-const LANGS: Lang[] = ["pl", "en", "de", "ru", "uk"];
-const NAV: Tab[] = ["market", "communities", "ranking", "sell", "orders", "mint", "profile"];
+const LANGS: Lang[] = ["de", "pl", "en", "ru", "uk"];
+const NAV: Tab[] = ["market", "communities", "ranking", "sell", "orders", "mint", "faq", "profile"];
 
 function localeFor(lang: Lang) {
   return lang === "pl" ? "pl-PL" : lang === "de" ? "de-DE" : lang === "ru" ? "ru-RU" : lang === "uk" ? "uk-UA" : "en-US";
@@ -303,6 +329,8 @@ function errorLabel(lang: Lang, code: string): string {
     request_failed: "requestFailed",
     payment_unverified: "paymentUnverified",
     invalid_cashu_token: "invalidCashu",
+    payment_addresses_required: "paymentAddressesRequired",
+    invalid_lightning_pay: "invalidLightningPay",
     invalid_solana_tx: "paymentUnverified",
     wallet_missing: "walletMissing",
     quote_unpaid: "pendingMint",
@@ -316,7 +344,7 @@ function errorLabel(lang: Lang, code: string): string {
 }
 
 export function MarketApp() {
-  const [lang, setLang] = useState<Lang>("pl");
+  const [lang, setLang] = useState<Lang>("de");
   const [tab, setTab] = useState<Tab>("market");
   const [user, setUser] = useState<User | null>(null);
   const [needsAccount, setNeedsAccount] = useState(false);
@@ -339,6 +367,7 @@ export function MarketApp() {
   const [cities, setCities] = useState<CityCount[]>([]);
   const [placeQuery, setPlaceQuery] = useState("");
   const [cityReady, setCityReady] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(true);
   const [selected, setSelected] = useState<Listing | null>(null);
   const [checkout, setCheckout] = useState<Checkout | null>(null);
   const [payTab, setPayTab] = useState<PayTab>("bey");
@@ -347,6 +376,7 @@ export function MarketApp() {
   const [priceInput, setPriceInput] = useState("10000");
   const [sellerQr, setSellerQr] = useState("");
   const [feeQr, setFeeQr] = useState("");
+  const [devQr, setDevQr] = useState("");
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [walletHistory, setWalletHistory] = useState<WalletHistory[]>([]);
   const [walletQr, setWalletQr] = useState("");
@@ -356,11 +386,14 @@ export function MarketApp() {
   const [error, setError] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [profileForm, setProfileForm] = useState({ displayName: "", lightningAddress: "", cashuMint: "", cashuRequest: "", nostrNip05: "", defaultRegion: "", defaultCity: "" });
+  const [profileForm, setProfileForm] = useState({ displayName: "", lightningAddress: "", lightningPay: "", nostrNip05: "", defaultRegion: "", defaultCity: "" });
+  const [donateOpen, setDonateOpen] = useState(false);
+  const [saveAddressesToProfile, setSaveAddressesToProfile] = useState(true);
   const [stats, setStats] = useState({ sales: 0, rating: null as number | null, reviews: 0 });
   const [bot, setBot] = useState<Record<string, unknown> | null>(null);
   const [now, setNow] = useState(Date.now());
   const [isAdmin, setIsAdmin] = useState(false);
+  const [staff, setStaff] = useState<{ role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null>(null);
   const [groups, setGroups] = useState<GroupCard[]>([]);
   const [marketStats, setMarketStats] = useState<MarketStats | null>(null);
   const [groupFilter, setGroupFilter] = useState("");
@@ -468,8 +501,7 @@ export function MarketApp() {
     setProfileForm({
       displayName: data.user.displayName,
       lightningAddress: data.user.lightningAddress ?? "",
-      cashuMint: data.user.cashuMint ?? "",
-      cashuRequest: data.user.cashuRequest ?? "",
+      lightningPay: data.user.lightningPay ?? "",
       nostrNip05: data.user.nostrNip05 ?? "",
       defaultRegion: data.user.defaultRegion ?? "",
       defaultCity: data.user.defaultCity ?? "",
@@ -477,37 +509,38 @@ export function MarketApp() {
     setForm((current) => ({
       ...current,
       lightningAddress: current.lightningAddress || data.user.lightningAddress || "",
-      cashuMint: current.cashuMint || data.user.cashuMint || "",
+      lightningPay: current.lightningPay || data.user.lightningPay || "",
     }));
   }
 
   useEffect(() => {
     const saved = localStorage.getItem("pq_lang");
-    const telegramLang = window.Telegram?.WebApp?.initDataUnsafe?.user?.language_code;
-    const initial = isLang(saved) ? saved : telegramLang ? detectLang(telegramLang) : detectLang(navigator.language);
+    const initial = isLang(saved) ? saved : "de";
     setLang(initial);
     applyDocumentLang(initial);
+    if (window.matchMedia("(max-width: 900px)").matches) setFiltersOpen(false);
     const params = new URLSearchParams(window.location.search);
     const startTab = params.get("tab");
-    if (startTab === "sell" || startTab === "orders" || startTab === "profile" || startTab === "communities" || startTab === "ranking" || startTab === "mint" || startTab === "admin") setTab(startTab);
+    if (startTab === "sell" || startTab === "orders" || startTab === "profile" || startTab === "communities" || startTab === "ranking" || startTab === "mint" || startTab === "faq" || startTab === "admin") setTab(startTab);
     const listingId = params.get("listing");
     const loginState = params.get("login");
     const webApp = window.Telegram?.WebApp;
     webApp?.ready?.();
     webApp?.expand?.();
-    webApp?.setHeaderColor?.("#070b10");
+    webApp?.setHeaderColor?.("#09090b");
     webApp?.setBackgroundColor?.("#070b10");
     const initData = webApp?.initData ?? "";
     const boot = initData
-      ? api<{ user: User | null; needsAccount: boolean; isAdmin?: boolean }>("/api/session", { method: "POST", body: JSON.stringify({ initData }) })
-      : api<{ user: User | null; needsAccount: boolean; isAdmin?: boolean }>("/api/session");
+      ? api<{ user: User | null; needsAccount: boolean; isAdmin?: boolean; staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session", { method: "POST", body: JSON.stringify({ initData }) })
+      : api<{ user: User | null; needsAccount: boolean; isAdmin?: boolean; staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session");
     boot
       .then(async (session) => {
         setUser(session.user);
         setNeedsAccount(!session.user);
         setIsAdmin(Boolean(session.isAdmin));
-        if (!isLang(saved) && session.user?.language) {
-          const profileLang = detectLang(session.user.language);
+        setStaff(session.staff ?? null);
+        if (!isLang(saved) && isLang(session.user?.language)) {
+          const profileLang = session.user.language;
           setLang(profileLang);
           applyDocumentLang(profileLang);
         } else if (isLang(saved) && session.user && session.user.language !== saved) {
@@ -525,6 +558,10 @@ export function MarketApp() {
         ]);
         const adminState = await api<{ isAdmin: boolean }>("/api/admin/login").catch(() => ({ isAdmin: false }));
         setIsAdmin(Boolean(session.isAdmin || adminState.isAdmin));
+        if (adminState.isAdmin && !session.staff) {
+          const refreshed = await api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session").catch(() => ({ staff: null }));
+          setStaff(refreshed.staff ?? { role: "super_admin", superAdmin: true, permissions: {} });
+        }
         if (session.user) {
           await Promise.all([refreshOrders(), refreshProfile(), refreshMine(), refreshWallet()]);
         }
@@ -592,6 +629,21 @@ export function MarketApp() {
     if (tab === "ranking") refreshLeaderboard().catch((err: Error) => setError(err.message));
     if (tab === "profile" && user) refreshWallet(true).catch((err: Error) => setError(err.message));
     if (tab === "mint" && user) refreshMintQuotes().catch((err: Error) => setError(err.message));
+    if (tab === "sell" && user && !editingId) {
+      setForm((current) => ({
+        ...current,
+        lightningAddress: user.lightningAddress || "",
+        lightningPay: user.lightningPay || "",
+      }));
+    }
+  }, [tab, user?.id, user?.lightningAddress, user?.lightningPay, editingId]);
+
+  useEffect(() => {
+    if (tab !== "orders" || !user) return;
+    const timer = window.setInterval(() => {
+      refreshOrders().catch(() => undefined);
+    }, 8000);
+    return () => window.clearInterval(timer);
   }, [tab, user?.id]);
 
   useEffect(() => {
@@ -618,6 +670,9 @@ export function MarketApp() {
     const feePayload = checkout?.feePayment?.qrPayload;
     if (!feePayload) setFeeQr("");
     else QRCode.toDataURL(feePayload, { margin: 2, width: 480, color: { dark: "#000000", light: "#ffffff" } }).then(setFeeQr).catch(() => setFeeQr(""));
+    const devPayload = checkout?.devPayment?.qrPayload;
+    if (!devPayload) setDevQr("");
+    else QRCode.toDataURL(devPayload, { margin: 2, width: 480, color: { dark: "#000000", light: "#ffffff" } }).then(setDevQr).catch(() => setDevQr(""));
     const sellerPayload = checkout?.sellerPayment?.qrPayload;
     if (!sellerPayload) setSellerQr("");
     else QRCode.toDataURL(sellerPayload, { margin: 2, width: 480, color: { dark: "#000000", light: "#ffffff" } }).then(setSellerQr).catch(() => setSellerQr(""));
@@ -721,7 +776,7 @@ export function MarketApp() {
     const script = document.createElement("script");
     script.src = "https://telegram.org/js/telegram-widget.js?22";
     script.async = true;
-    script.setAttribute("data-telegram-login", String(bot?.botUsername || process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "YourMarketBot"));
+    script.setAttribute("data-telegram-login", "YourMarketBot");
     script.setAttribute("data-size", "large");
     script.setAttribute("data-onauth", `${callbackName}(user)`);
     script.setAttribute("data-request-access", "write");
@@ -826,6 +881,10 @@ export function MarketApp() {
       setError("invalid_price");
       return;
     }
+    if (!form.lightningAddress.trim() || !form.lightningPay.trim()) {
+      setError("payment_addresses_required");
+      return;
+    }
     const payload = {
       ...form,
       titlePl: form.titlePl.trim() || title,
@@ -834,8 +893,7 @@ export function MarketApp() {
       descriptionEn: form.descriptionEn.trim() || description,
       photoUrl: form.photoUrl.trim() === "https://" ? "" : form.photoUrl.trim(),
       lightningAddress: form.lightningAddress.trim(),
-      cashuMint: form.cashuMint.trim(),
-      cashuRequest: form.cashuRequest.trim(),
+      lightningPay: form.lightningPay.trim(),
       paymentUri: form.paymentUri.trim(),
       groupId: form.groupId.trim(),
       region: form.region.trim(),
@@ -849,7 +907,21 @@ export function MarketApp() {
       const created = await api<{ posted: boolean }>("/api/listings", { method: "POST", body: JSON.stringify(payload) });
       setNotice(created.posted ? t(lang, "listingPosted") : t(lang, "listingSaved"));
     }
-    setForm(emptyForm);
+    if (saveAddressesToProfile) {
+      await api("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({
+          lightningAddress: payload.lightningAddress,
+          lightningPay: payload.lightningPay,
+        }),
+      });
+      await refreshProfile();
+    }
+    setForm({
+      ...emptyForm,
+      lightningAddress: payload.lightningAddress,
+      lightningPay: payload.lightningPay,
+    });
     setPriceUnit("sats");
     setPriceInput("10000");
     setEditingId(null);
@@ -900,17 +972,16 @@ export function MarketApp() {
   const languageSwitch = (
     <div className="lang" role="group" aria-label={t(lang, "language")}>
       {LANGS.map((item) => (
-        <button key={item} className={lang === item ? "on" : ""} onClick={() => chooseLang(item)}>{langChip(item)}</button>
+        <button key={item} className={lang === item ? "on" : ""} onClick={() => chooseLang(item)} aria-label={langChip(item)}><LangFlag lang={item} /><span>{langChip(item)}</span></button>
       ))}
     </div>
   );
 
   return (
-    <div className="shell">
+    <div className={accountOpen || selected || openGroup || checkout || donateOpen ? "shell modal-open" : "shell"}>
       <header className="top">
         <div className="brand">
-          <strong>POST QUANTUM</strong>
-          <span>MARKETPLACE · WEB</span>
+          <strong>PQ MARKET</strong>
         </div>
         <nav className="topnav">
           {[...NAV, ...(isAdmin ? (["admin"] as Tab[]) : [])].map((item) => (
@@ -918,7 +989,8 @@ export function MarketApp() {
           ))}
         </nav>
         <div className="top-actions">
-          <a className="group-badge" href={process.env.NEXT_PUBLIC_TELEGRAM_GROUP_URL || "https://t.me/your_marketplace"} target="_blank" rel="noreferrer">@{String(bot?.groupUsername || process.env.NEXT_PUBLIC_TELEGRAM_GROUP_USERNAME || "your_marketplace")}</a>
+          <Button variant="outline" size="sm" onClick={() => setDonateOpen(true)}>{t(lang, "donate")}</Button>
+          <a className="group-badge" href="https://t.me/your_marketplace_group" target="_blank" rel="noreferrer">@your_marketplace_group</a>
           <button className="account-chip" onClick={() => (user ? setTab("profile") : (setLoginError(""), setAccountOpen(true)))}>
             {user ? user.displayName : t(lang, "account")}
           </button>
@@ -936,9 +1008,9 @@ export function MarketApp() {
           <div className="city-bar-head">
             <strong>{t(lang, "region")}</strong>
             {user?.defaultCity && !isOnlinePlace(user.defaultCity) && (
-              <button className="ghost" style={{ width: "auto" }} onClick={() => applyLocation(user.defaultRegion ?? "", user.defaultCity ?? "")}>
+              <Button variant="outline" style={{ width: "auto" }} onClick={() => applyLocation(user.defaultRegion ?? "", user.defaultCity ?? "")}>
                 {t(lang, "myCity")}: {`${user.defaultCity}, ${user.defaultRegion}`}
-              </button>
+              </Button>
             )}
           </div>
           <div className="row">
@@ -982,11 +1054,13 @@ export function MarketApp() {
           )}
         </section>
         <section className="market-layout">
-          <aside className="card filters">
+          <details className="card filters" open={filtersOpen} onToggle={(event) => setFiltersOpen(event.currentTarget.open)}>
+            <summary className="filters-summary">{t(lang, "search")}</summary>
+            <div className="filters-body">
             <input className="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t(lang, "search")} />
             <div className="row">
-              <input className="field" inputMode="numeric" placeholder={t(lang, "min")} value={min} onChange={(e) => setMin(e.target.value)} />
-              <input className="field" inputMode="numeric" placeholder={t(lang, "max")} value={max} onChange={(e) => setMax(e.target.value)} />
+              <Input inputMode="numeric" placeholder={t(lang, "min")} value={min} onChange={(e) => setMin(e.target.value)} />
+              <Input inputMode="numeric" placeholder={t(lang, "max")} value={max} onChange={(e) => setMax(e.target.value)} />
             </div>
             <select value={sort} onChange={(e) => setSort(e.target.value)}>
               <option value="new">{t(lang, "sortNew")}</option>
@@ -997,13 +1071,14 @@ export function MarketApp() {
               <option value="">{t(lang, "filterGroup")}</option>
               {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
             </select>
-          </aside>
+            </div>
+          </details>
           <div className="grid">
             {listings.length === 0 && (
               <div className="card pad stack">
                 <p className="muted">{t(lang, "empty")}</p>
-                <button className="primary" onClick={() => setTab("sell")}>{t(lang, "createFirstListing")}</button>
-                <button className="ghost" onClick={() => setTab("communities")}>{t(lang, "createFirstGroup")}</button>
+                <Button onClick={() => setTab("sell")}>{t(lang, "createFirstListing")}</Button>
+                <Button variant="outline" onClick={() => setTab("communities")}>{t(lang, "createFirstGroup")}</Button>
               </div>
             )}
             {listings.map((listing) => (
@@ -1011,14 +1086,10 @@ export function MarketApp() {
                 {listing.photoUrl && <img src={listing.photoUrl} alt="" />}
                 <div className="body stack">
                   <span className="city-pill">{locationLabel(listing.region, listing.city, lang)}</span>
-                  {listing.groupName && <span className="small">{listing.groupName}</span>}
-                  <div className="meta"><span>{listing.seller.name}</span></div>
-                  <span className="status">{tierLabel(lang, listing.seller.tier)}</span>
-                  <span className="small">{t(lang, "pqmBalance")}: {listing.seller.pqm ?? 0} PQM</span>
-                  <div className="progress"><span style={{ width: `${listing.seller.progress ?? 0}%` }} /></div>
                   <h3>{titleOf(listing)}</h3>
                   {listing.featured && <span className="status">{t(lang, "featured")}</span>}
-                  <div className="stack"><span className="price">{sats(listing.priceSats, lang)}</span><span className="small muted">{formatFiat(listing.fiat)}</span></div>
+                  <span className="price">{sats(listing.priceSats, lang)}</span>
+                  <span className="small muted">{formatFiat(listing.fiat)}</span>
                 </div>
               </button>
             ))}
@@ -1040,16 +1111,16 @@ export function MarketApp() {
               <span className="status">{tierLabel(lang, group.creatorTier)}</span>
               <span className="small">{t(lang, "pqmBalance")}: {group.creatorPqm ?? 0} PQM</span>
               <div className="progress"><span style={{ width: `${group.creatorProgress ?? 0}%` }} /></div>
-              <button className="ghost" onClick={() => api<{ group: GroupCard; listings: Listing[]; posts: Array<{ id: string; body: string; author: string }> }>(`/api/groups/${group.id}`).then((data) => setOpenGroup({ ...data.group, listings: data.listings, posts: data.posts })).catch((err: Error) => setError(err.message))}>{t(lang, "openGroup")}</button>
+              <Button variant="outline" onClick={() => api<{ group: GroupCard; listings: Listing[]; posts: Array<{ id: string; body: string; author: string }> }>(`/api/groups/${group.id}`).then((data) => setOpenGroup({ ...data.group, listings: data.listings, posts: data.posts })).catch((err: Error) => setError(err.message))}>{t(lang, "openGroup")}</Button>
             </article>
           ))}
           <h3>{t(lang, "createGroup")}</h3>
-          <label>{t(lang, "groupName")}<input className="field" value={groupForm.name} onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })} /></label>
-          <label>{t(lang, "groupDescription")}<textarea value={groupForm.description} onChange={(e) => setGroupForm({ ...groupForm, description: e.target.value })} /></label>
-          <label>{t(lang, "region")}<input className="field" value={groupForm.region} onChange={(e) => setGroupForm({ ...groupForm, region: e.target.value })} placeholder={t(lang, "regionPlaceholder")} /></label>
-          <label>{t(lang, "city")}<input className="field" value={groupForm.city} onChange={(e) => setGroupForm({ ...groupForm, city: e.target.value })} placeholder={t(lang, "cityPlaceholder")} /></label>
-          <label>{t(lang, "telegramGroup")}<input className="field" value={groupForm.telegramUrl} onChange={(e) => setGroupForm({ ...groupForm, telegramUrl: e.target.value })} placeholder="https://t.me/" /></label>
-          <button className="primary" onClick={() => {
+          <label>{t(lang, "groupName")}<Input value={groupForm.name} onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })} /></label>
+          <label>{t(lang, "groupDescription")}<Textarea value={groupForm.description} onChange={(e) => setGroupForm({ ...groupForm, description: e.target.value })} /></label>
+          <label>{t(lang, "region")}<Input value={groupForm.region} onChange={(e) => setGroupForm({ ...groupForm, region: e.target.value })} placeholder={t(lang, "regionPlaceholder")} /></label>
+          <label>{t(lang, "city")}<Input value={groupForm.city} onChange={(e) => setGroupForm({ ...groupForm, city: e.target.value })} placeholder={t(lang, "cityPlaceholder")} /></label>
+          <label>{t(lang, "telegramGroup")}<Input value={groupForm.telegramUrl} onChange={(e) => setGroupForm({ ...groupForm, telegramUrl: e.target.value })} placeholder="https://t.me/" /></label>
+          <Button onClick={() => {
             if (!requireAccount()) return;
             setError("");
             if (groupForm.name.trim().length < 2) {
@@ -1071,7 +1142,7 @@ export function MarketApp() {
               setGroupForm({ name: "", description: "", region: "", city: "", telegramUrl: "" });
               return Promise.all([refreshGroups(), refreshLocations(), refreshStats()]);
             }).catch((err: Error) => setError(err.message));
-          }}>{t(lang, "createGroup")}</button>
+          }}>{t(lang, "createGroup")}</Button>
         </section>
       )}
 
@@ -1079,10 +1150,10 @@ export function MarketApp() {
         <section className="stack panel">
           <h2>{t(lang, "leaderboard")}</h2>
           <p className="small muted">{t(lang, "leaderboardHint")}</p>
-          <p className="status">{t(lang, "pqmComingSoon")}</p>
-          <button className="ghost" onClick={() => refreshLeaderboard(true).then(() => user ? refreshProfile() : undefined).catch((err: Error) => setError(err.message))}>{t(lang, "refreshPqm")}</button>
+          <Alert><AlertDescription>{t(lang, "pqmComingSoon")}</AlertDescription></Alert>
+          <Button variant="outline" onClick={() => refreshLeaderboard(true).then(() => user ? refreshProfile() : undefined).catch((err: Error) => setError(err.message))}>{t(lang, "refreshPqm")}</Button>
           {leaderMe && (
-            <div className="card pad stack">
+            <Card><CardContent className="stack pad">
               <strong>{t(lang, "yourRank")}</strong>
               {leaderMe.qualified ? (
                 <span className="status">#{leaderMe.rank} · {tierLabel(lang, leaderMe.tier)} · {leaderMe.total} PQM</span>
@@ -1094,11 +1165,11 @@ export function MarketApp() {
                 </>
               )}
               <span className="small">{t(lang, "pqmInternal")}: {leaderMe.internal} · {t(lang, "pqmSolana")}: {leaderMe.solana}</span>
-            </div>
+            </CardContent></Card>
           )}
           {leaderEmpty && <p className="muted">{t(lang, "leaderboardEmpty")}</p>}
           {holders.map((holder) => (
-            <article key={holder.id} className={`card pad stack rank-card ${holder.rank <= 3 ? `rank-${holder.rank}` : ""}`}>
+            <Card key={holder.id} className={`rank-card ${holder.rank <= 3 ? `rank-${holder.rank}` : ""}`}><CardContent className="stack pad">
               <div className="meta">
                 <strong className="rank-badge">#{holder.rank}</strong>
                 <span className="status">{tierLabel(lang, holder.tier)}{holder.topTen ? ` · ${t(lang, "topTen")}` : ""}</span>
@@ -1107,7 +1178,7 @@ export function MarketApp() {
               <span className="city-pill">{locationLabel(holder.region, holder.city, lang)}</span>
               <span>{t(lang, "pqmTotal")}: {holder.total} PQM</span>
               <span className="small muted">{t(lang, "pqmSolana")}: {holder.solana} · {t(lang, "pqmInternal")}: {holder.internal}</span>
-            </article>
+            </CardContent></Card>
           ))}
         </section>
       )}
@@ -1126,14 +1197,14 @@ export function MarketApp() {
           {user && (
             <div className="card pad stack">
               <p className="small muted">{t(lang, "mintPayHint")}</p>
-              <label>{t(lang, "mintAmount")}<input className="field" inputMode="numeric" value={mintAmount} onChange={(e) => setMintAmount(e.target.value)} /></label>
+              <label>{t(lang, "mintAmount")}<Input inputMode="numeric" value={mintAmount} onChange={(e) => setMintAmount(e.target.value)} /></label>
               <p className="small">{priceText(Number(mintAmount) || 0, previewFiat(Number(mintAmount) || 0) ?? undefined, lang)}</p>
-              <button className="primary" onClick={() => {
+              <Button onClick={() => {
                 if (!requireAccount()) return;
                 api<{ quote: string; amount: number; state: string; fiat?: Fiat; payment?: PayQuote; feeAddress?: string }>("/api/mint/quotes", { method: "POST", body: JSON.stringify({ amount: Number(mintAmount) }) })
                   .then((quote) => { setMintQuote(quote); setIssuedCashu(""); return refreshMintQuotes(); })
                   .catch((err: Error) => setError(err.message));
-              }}>{t(lang, "createMintQuote")}</button>
+              }}>{t(lang, "createMintQuote")}</Button>
               {mintQuote && (
                 <>
                   <div className="qr-card">
@@ -1142,11 +1213,11 @@ export function MarketApp() {
                   </div>
                   <p className="mono">{mintQuote.payment?.address ?? mintQuote.feeAddress ?? "admin@bey.cash"}</p>
                   <p className="small">{priceText(mintQuote.amount, mintQuote.fiat, lang)}</p>
-                  <button className="ghost" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.address ?? mintQuote.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</button>
-                  <button className="ghost" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</button>
-                  <label>{t(lang, "mintReference")}<input className="field" value={mintReference} onChange={(e) => setMintReference(e.target.value)} /></label>
-                  <button className="primary" onClick={() => api(`/api/mint/quotes/${mintQuote.quote}`, { method: "POST", body: JSON.stringify({ reference: mintReference }) }).then(() => refreshMintQuotes()).then(() => setNotice(t(lang, "paymentSent"))).catch((err: Error) => setError(err.message))}>{t(lang, "submitMintPayment")}</button>
-                  <button className="ghost" onClick={() => api<{ state: string; paid: boolean }>(`/api/mint/quotes/${mintQuote.quote}`).then(async (state) => {
+                  <Button variant="outline" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.address ?? mintQuote.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                  <Button variant="outline" onClick={() => navigator.clipboard.writeText(mintQuote.payment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                  <label>{t(lang, "mintReference")}<Input value={mintReference} onChange={(e) => setMintReference(e.target.value)} /></label>
+                  <Button onClick={() => api(`/api/mint/quotes/${mintQuote.quote}`, { method: "POST", body: JSON.stringify({ reference: mintReference }) }).then(() => refreshMintQuotes()).then(() => setNotice(t(lang, "paymentSent"))).catch((err: Error) => setError(err.message))}>{t(lang, "submitMintPayment")}</Button>
+                  <Button variant="outline" onClick={() => api<{ state: string; paid: boolean }>(`/api/mint/quotes/${mintQuote.quote}`).then(async (state) => {
                     setMintQuote({ ...mintQuote, state: state.state });
                     if (!state.paid) throw new Error("quote_unpaid");
                     const { mintCashuToken } = await import("@/lib/cashu-wallet");
@@ -1154,7 +1225,7 @@ export function MarketApp() {
                     setIssuedCashu(token);
                     setNotice(t(lang, "cashuIssued"));
                     await refreshMintQuotes();
-                  }).catch((err: Error) => setError(err.message))}>{t(lang, "issueCashu")}</button>
+                  }).catch((err: Error) => setError(err.message))}>{t(lang, "issueCashu")}</Button>
                 </>
               )}
               {issuedCashu && <p className="mono">{issuedCashu}</p>}
@@ -1169,23 +1240,25 @@ export function MarketApp() {
         </section>
       )}
 
-      {tab === "admin" && isAdmin && <AdminPanel lang={lang} onNotice={setNotice} onError={setError} />}
+      {tab === "faq" && <FaqPanel lang={lang} />}
+
+      {tab === "admin" && isAdmin && <AdminPanel lang={lang} staff={staff} onNotice={setNotice} onError={setError} />}
 
       {tab === "sell" && !user && (
         <section className="stack panel">
           <h2>{t(lang, "sell")}</h2>
           <p className="muted">{t(lang, "sellLoginHint")}</p>
-          <button className="primary" onClick={() => setAccountOpen(true)}>{t(lang, "createAccount")}</button>
+          <Button onClick={() => setAccountOpen(true)}>{t(lang, "createAccount")}</Button>
         </section>
       )}
 
       {tab === "sell" && user && (
         <section className="stack panel">
           <h2>{editingId ? t(lang, "edit") : t(lang, "sell")}</h2>
-          <label>{t(lang, "titlePl")}<input className="field" value={form.titlePl} onChange={(e) => setForm({ ...form, titlePl: e.target.value })} /></label>
-          <label>{t(lang, "titleEn")}<input className="field" value={form.titleEn} onChange={(e) => setForm({ ...form, titleEn: e.target.value })} /></label>
-          <label>{t(lang, "descriptionPl")}<textarea value={form.descriptionPl} onChange={(e) => setForm({ ...form, descriptionPl: e.target.value })} /></label>
-          <label>{t(lang, "descriptionEn")}<textarea value={form.descriptionEn} onChange={(e) => setForm({ ...form, descriptionEn: e.target.value })} /></label>
+          <label>{t(lang, "titlePl")}<Input value={form.titlePl} onChange={(e) => setForm({ ...form, titlePl: e.target.value })} /></label>
+          <label>{t(lang, "titleEn")}<Input value={form.titleEn} onChange={(e) => setForm({ ...form, titleEn: e.target.value })} /></label>
+          <label>{t(lang, "descriptionPl")}<Textarea value={form.descriptionPl} onChange={(e) => setForm({ ...form, descriptionPl: e.target.value })} /></label>
+          <label>{t(lang, "descriptionEn")}<Textarea value={form.descriptionEn} onChange={(e) => setForm({ ...form, descriptionEn: e.target.value })} /></label>
           <label>{t(lang, "priceCurrency")}
             <select className="field" value={priceUnit} onChange={(e) => {
               const next = e.target.value as "sats" | "PLN" | "EUR" | "USD";
@@ -1204,14 +1277,14 @@ export function MarketApp() {
               <option value="USD">USD</option>
             </select>
           </label>
-          <label>{t(lang, "priceSats")}<input className="field" inputMode="decimal" value={priceInput} onChange={(e) => setPriceInput(e.target.value)} /></label>
+          <label>{t(lang, "priceSats")}<Input inputMode="decimal" value={priceInput} onChange={(e) => setPriceInput(e.target.value)} /></label>
           <p className="small muted">{t(lang, "pricePreview")}: {priceText(satsFromPriceInput(priceUnit, priceInput), previewFiat(satsFromPriceInput(priceUnit, priceInput)) ?? undefined, lang)}</p>
           <label>{t(lang, "region")}
-            <input className="field" list="region-options" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} placeholder={t(lang, "regionPlaceholder")} />
+            <Input list="region-options" value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })} placeholder={t(lang, "regionPlaceholder")} />
           </label>
           <datalist id="region-options">{regionChoices.filter((name) => !isOnlinePlace(name)).map((name) => <option key={name} value={name} />)}</datalist>
           <label>{t(lang, "city")}
-            <input className="field" list="city-options" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder={t(lang, "cityPlaceholder")} />
+            <Input list="city-options" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder={t(lang, "cityPlaceholder")} />
           </label>
           <datalist id="city-options">{cityChoices.map((item) => <option key={`${item.region}-${item.name}`} value={item.name} />)}</datalist>
           <p className="small muted">{t(lang, "cityHint")}</p>
@@ -1222,15 +1295,18 @@ export function MarketApp() {
             </select>
           </label>
           <label>{t(lang, "photo")}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => onPhoto(e.target.files?.[0]).catch((err: Error) => setError(err.message))} /></label>
-          <label>{t(lang, "photoUrl")}<input className="field" value={form.photoUrl.startsWith("data:") ? "" : form.photoUrl} onChange={(e) => setForm({ ...form, photoUrl: e.target.value })} placeholder="https://" /></label>
-          <label>{t(lang, "pickupNote")}<input className="field" value={form.shipping} onChange={(e) => setForm({ ...form, shipping: e.target.value })} placeholder={t(lang, "pickupPlaceholder")} /></label>
-          <label>{t(lang, "unverifiedPayment")}<input className="field" value={form.lightningAddress} onChange={(e) => setForm({ ...form, lightningAddress: e.target.value })} placeholder="name@bey.cash" /></label>
+          <label>{t(lang, "photoUrl")}<Input value={form.photoUrl.startsWith("data:") ? "" : form.photoUrl} onChange={(e) => setForm({ ...form, photoUrl: e.target.value })} placeholder="https://" /></label>
+          <label>{t(lang, "pickupNote")}<Input value={form.shipping} onChange={(e) => setForm({ ...form, shipping: e.target.value })} placeholder={t(lang, "pickupPlaceholder")} /></label>
+          <h3>{t(lang, "paymentAddresses")}</h3>
+          <p className="small muted">{t(lang, "paymentAddressesHint")}</p>
+          <label>{t(lang, "beyWalletAddress")}<Input value={form.lightningAddress} onChange={(e) => setForm({ ...form, lightningAddress: e.target.value })} placeholder="name@bey.cash" required /></label>
           <p className="small muted">{t(lang, "paymentDestinationHint")}</p>
-          <label>Cashu mint URL<input className="field" value={form.cashuMint} onChange={(e) => setForm({ ...form, cashuMint: e.target.value })} /></label>
-          <label>NUT-18 creqA<input className="field" value={form.cashuRequest} onChange={(e) => setForm({ ...form, cashuRequest: e.target.value })} /></label>
-          <label>BOLT11 / payment URI<input className="field" value={form.paymentUri} onChange={(e) => setForm({ ...form, paymentUri: e.target.value })} /></label>
+          <label>{t(lang, "lightningPay")}<Input value={form.lightningPay} onChange={(e) => setForm({ ...form, lightningPay: e.target.value })} placeholder="npub1…@npub.cash" required /></label>
+          <p className="small muted">{t(lang, "lightningPayHint")}</p>
+          <label className="check"><input type="checkbox" checked={saveAddressesToProfile} onChange={(e) => setSaveAddressesToProfile(e.target.checked)} />{t(lang, "saveAddressesToProfile")}</label>
+          <label>BOLT11 / payment URI<Input value={form.paymentUri} onChange={(e) => setForm({ ...form, paymentUri: e.target.value })} /></label>
           <label className="check"><input type="checkbox" checked={form.autoPost} onChange={(e) => setForm({ ...form, autoPost: e.target.checked })} />{t(lang, "autoPost")}</label>
-          <button className="primary" onClick={() => saveListing().catch((err: Error) => setError(err.message))}>{editingId ? t(lang, "save") : t(lang, "publish")}</button>
+          <Button onClick={() => saveListing().catch((err: Error) => setError(err.message))}>{editingId ? t(lang, "save") : t(lang, "publish")}</Button>
 
           <h3>{t(lang, "myListings")}</h3>
           {mine.map((listing) => (
@@ -1239,7 +1315,7 @@ export function MarketApp() {
               <span className="city-pill">{locationLabel(listing.region, listing.city, lang)}</span>
               <span className="muted">{listingStatusLabel(lang, listing.status)} · {priceText(listing.priceSats, listing.fiat, lang)}</span>
               <div className="row">
-                <button className="ghost" onClick={() => {
+                <Button variant="outline" onClick={() => {
                   setEditingId(listing.id);
                   setPriceUnit("sats");
                   setPriceInput(String(listing.priceSats));
@@ -1255,13 +1331,13 @@ export function MarketApp() {
                     city: isOnlinePlace(listing.city) ? "" : listing.city ?? "",
                     shipping: listing.shipping ?? "",
                     lightningAddress: listing.lightningAddress ?? "",
-                    cashuMint: listing.cashuMint ?? "",
+                    lightningPay: listing.lightningPay ?? "",
                     groupId: listing.groupId ?? "",
                   });
-                }}>{t(lang, "edit")}</button>
-                <button className="ghost" onClick={() => api(`/api/listings/${listing.id}`, { method: "PATCH", body: JSON.stringify({ status: listing.status === "paused" ? "active" : "paused" }) }).then(() => Promise.all([refreshMine(), refreshListings(), refreshStats()]))}>{listing.status === "paused" ? t(lang, "resume") : t(lang, "pause")}</button>
+                }}>{t(lang, "edit")}</Button>
+                <Button variant="outline" onClick={() => api(`/api/listings/${listing.id}`, { method: "PATCH", body: JSON.stringify({ status: listing.status === "paused" ? "active" : "paused" }) }).then(() => Promise.all([refreshMine(), refreshListings(), refreshStats()]))}>{listing.status === "paused" ? t(lang, "resume") : t(lang, "pause")}</Button>
               </div>
-              <button className="danger" onClick={() => api(`/api/listings/${listing.id}`, { method: "DELETE" }).then(() => Promise.all([refreshMine(), refreshListings(), refreshStats()]))}>{t(lang, "remove")}</button>
+              <Button variant="destructive" onClick={() => api(`/api/listings/${listing.id}`, { method: "DELETE" }).then(() => Promise.all([refreshMine(), refreshListings(), refreshStats()]))}>{t(lang, "remove")}</Button>
             </div>
           ))}
         </section>
@@ -1272,38 +1348,48 @@ export function MarketApp() {
           <h2>{t(lang, "orders")}</h2>
           {orders.length === 0 && <p className="muted">{t(lang, "noOrders")}</p>}
           {orders.map((order) => (
-            <article key={order.id} className="card pad stack">
-              <div className="meta"><span>{order.id}</span><span className="status">{t(lang, "escrowBadge")} · {statusLabel(lang, order.escrow?.state ?? order.status)}</span></div>
+            <Card key={order.id}><CardContent className="stack pad">
+              <div className="meta"><span>{order.id}</span><Badge>{t(lang, "escrowBadge")} · {statusLabel(lang, order.escrow?.state ?? order.status)}</Badge></div>
               <strong>{titleOf(order.listing)}</strong>
               <span className="price">{priceText(order.priceSats, order.fiat, lang)}</span>
-              <span className="small muted">{t(lang, "sellerShare")}: {priceText(order.split?.sellerSats ?? order.escrow?.sellerSats ?? 0, order.split?.sellerFiat, lang)} · {t(lang, "platformFee")}: {priceText(order.split?.feeSats ?? order.escrow?.feeSats ?? 0, order.split?.feeFiat, lang)}</span>
+              <span className="small muted">{t(lang, "sellerShare")}: {priceText(order.split?.sellerSats ?? order.escrow?.sellerSats ?? 0, order.split?.sellerFiat, lang)}{order.split?.sellerSol ? ` · ${order.split.sellerSol} SOL` : ""}</span>
+              <span className="small muted">{t(lang, "platformFee")}: {priceText(order.split?.feeSats ?? order.escrow?.feeSats ?? 0, order.split?.feeFiat, lang)}{order.split?.feeSol ? ` · ${order.split.feeSol} SOL` : ""}</span>
+              <span className="small muted">{t(lang, "devFund")}: {priceText(order.split?.devSats ?? order.escrow?.devSats ?? 0, order.split?.devFiat, lang)}{order.split?.devSol ? ` · ${order.split.devSol} SOL` : ""}</span>
+              <span className="small muted">{t(lang, "ownerTotal")}: {priceText((order.split?.feeSats ?? order.escrow?.feeSats ?? 0) + (order.split?.devSats ?? order.escrow?.devSats ?? 0), order.split?.ownerFiat, lang)}{order.split?.ownerSol ? ` · ${order.split.ownerSol} SOL` : ""}</span>
               <span className="muted">{order.role === "buyer" ? order.seller.name : order.buyer.name}</span>
+              <div className="faq-flow" aria-label={t(lang, "escrowStepper")}>
+                {["awaiting_funding", "payment_submitted", "funded_locked", "delivered", "released"].map((step, index) => (
+                  <Badge key={step} variant={(order.escrow?.state ?? order.status) === step ? "success" : "outline"}>{index + 1}. {statusLabel(lang, step)}</Badge>
+                ))}
+              </div>
               {order.escrow?.autoReleaseAt && <span className="small">{t(lang, "autoRelease")}: {new Date(order.escrow.autoReleaseAt).toLocaleString()}</span>}
               {(order.timeline ?? []).map((event, index) => (
-                <span key={index} className="small muted">{event.action} · {event.to_state}{event.detail ? ` · ${event.detail}` : ""}</span>
+                <span key={index} className="small muted">{event.action === "admin_note" ? `${t(lang, "adminNotesVisible")}: ` : ""}{event.action} · {event.to_state}{event.detail ? ` · ${event.detail}` : ""}</span>
               ))}
-              {order.role === "buyer" && (order.status === "awaiting_funding" || order.status === "awaiting_payment" || order.status === "payment_submitted") && <button className="primary" onClick={() => openCheckout(order.id).catch((err: Error) => setError(err.message))}>{t(lang, "payScreen")}</button>}
-              {order.role === "seller" && order.status === "payment_submitted" && <button className="primary" onClick={() => orderAction(order.id, "confirm_manual_payment").catch((err: Error) => setError(err.message))}>{t(lang, "confirmPaymentReceived")}</button>}
-              {order.role === "seller" && (order.status === "funded_locked" || order.status === "paid_pending") && <button className="primary" onClick={() => orderAction(order.id, "deliver")}>{t(lang, "markDelivered")}</button>}
-              {order.role === "buyer" && order.status === "delivered" && <button className="primary" onClick={() => orderAction(order.id, "release")}>{t(lang, "releaseEscrow")}</button>}
-              {order.role === "buyer" && (order.status === "awaiting_funding" || order.status === "awaiting_payment" || order.status === "payment_submitted") && <button className="ghost" onClick={() => orderAction(order.id, "cancel")}>{t(lang, "cancel")}</button>}
+              {order.role === "buyer" && (order.status === "awaiting_funding" || order.status === "awaiting_payment" || order.status === "payment_submitted") && <Button onClick={() => openCheckout(order.id).catch((err: Error) => setError(err.message))}>{t(lang, "payScreen")}</Button>}
+              {order.role === "seller" && order.status === "payment_submitted" && <Button onClick={() => orderAction(order.id, "confirm_manual_payment").catch((err: Error) => setError(err.message))}>{t(lang, "confirmPaymentReceived")}</Button>}
+              {order.role === "seller" && (order.status === "funded_locked" || order.status === "paid_pending") && <Button onClick={() => orderAction(order.id, "deliver")}>{t(lang, "markDelivered")}</Button>}
+              {order.role === "buyer" && order.status === "delivered" && <Button onClick={() => orderAction(order.id, "release")}>{t(lang, "releaseEscrow")}</Button>}
+              {order.role === "buyer" && (order.status === "awaiting_funding" || order.status === "awaiting_payment" || order.status === "payment_submitted") && <Button variant="outline" onClick={() => orderAction(order.id, "cancel")}>{t(lang, "cancel")}</Button>}
               {(order.status === "funded_locked" || order.status === "delivered") && (
                 <>
-                  <input className="field" value={disputeReason} onChange={(e) => setDisputeReason(e.target.value)} placeholder={t(lang, "disputeReason")} />
-                  <button className="ghost" onClick={() => orderAction(order.id, "dispute", { reason: disputeReason })}>{t(lang, "dispute")}</button>
+                  <Input value={disputeReason} onChange={(e) => setDisputeReason(e.target.value)} placeholder={t(lang, "disputeReason")} />
+                  <Button variant="outline" onClick={() => orderAction(order.id, "dispute", { reason: disputeReason })}>{t(lang, "dispute")}</Button>
                 </>
               )}
+              {order.escrow?.payoutStatus === "auto_settled" && <p className="small muted">{t(lang, "cashuAutoCredit")}</p>}
+              {order.escrow?.payoutError && <p className="small">{order.escrow.payoutError}</p>}
               {order.escrow?.payoutStatus === "claimable" && (
                 <>
                   <p className="small muted">{t(lang, "claimHint")}</p>
-                  <textarea value={claimOutputs} onChange={(e) => setClaimOutputs(e.target.value)} />
-                  <button className="ghost" onClick={() => api(`/api/orders/${order.id}/claim`, { method: "POST", body: JSON.stringify({ outputs: JSON.parse(claimOutputs) }) }).then(() => refreshOrders()).catch((err: Error) => setError(err.message))}>{t(lang, "claimPayout")}</button>
+                  <Textarea value={claimOutputs} onChange={(e) => setClaimOutputs(e.target.value)} />
+                  <Button variant="outline" onClick={() => api(`/api/orders/${order.id}/claim`, { method: "POST", body: JSON.stringify({ outputs: JSON.parse(claimOutputs) }) }).then(() => refreshOrders()).catch((err: Error) => setError(err.message))}>{t(lang, "claimPayout")}</Button>
                 </>
               )}
               {order.role === "buyer" && (order.status === "released" || order.status === "completed") && !order.reviewRating && (
-                <button className="ghost" onClick={() => orderAction(order.id, "review", { rating: 5, comment: t(lang, "reviewComment") })}>{t(lang, "review")} ★5</button>
+                <Button variant="outline" onClick={() => orderAction(order.id, "review", { rating: 5, comment: t(lang, "reviewComment") })}>{t(lang, "review")} ★5</Button>
               )}
-            </article>
+            </CardContent></Card>
           ))}
         </section>
       )}
@@ -1316,15 +1402,15 @@ export function MarketApp() {
             <span className="small muted">{t(lang, "language")}</span>
             {languageSwitch}
           </div>
-          <button className="primary" onClick={() => setAccountOpen(true)}>{t(lang, "createAccount")}</button>
+          <Button onClick={() => setAccountOpen(true)}>{t(lang, "createAccount")}</Button>
           <div className="card pad stack">
             <h3>{t(lang, "adminPanel")}</h3>
             <p className="small muted">{t(lang, "adminHint")}</p>
-            <button className="primary" onClick={() => setNotice(t(lang, "adminCodeViaBot"))}>{t(lang, "sendLoginCode")}</button>
-            <label>{t(lang, "loginCode")}<input className="field" inputMode="numeric" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
-            <button className="ghost" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</button>
-            <label>{t(lang, "adminToken")}<input className="field" value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
-            <button className="ghost" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "token", token: adminToken }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockWithToken")}</button>
+            <Button onClick={() => setNotice(t(lang, "adminCodeViaBot"))}>{t(lang, "sendLoginCode")}</Button>
+            <label>{t(lang, "loginCode")}<Input inputMode="numeric" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
+            <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</Button>
+            <label>{t(lang, "adminToken")}<Input value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
+            <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "token", token: adminToken }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockWithToken")}</Button>
           </div>
         </section>
       )}
@@ -1348,34 +1434,42 @@ export function MarketApp() {
               </>
             )}
             {pqm?.qualified && pqm.nextTier && <span className="small muted">{tierLabel(lang, pqm.nextTier)} · {pqm.balance} / {pqm.nextMin} PQM</span>}
-            <button className="ghost" onClick={() => api("/api/pqm").then(() => Promise.all([refreshProfile(), refreshLeaderboard()])).catch((err: Error) => setError(err.message))}>{t(lang, "refreshPqm")}</button>
+            <Button variant="outline" onClick={() => api("/api/pqm").then(() => Promise.all([refreshProfile(), refreshLeaderboard()])).catch((err: Error) => setError(err.message))}>{t(lang, "refreshPqm")}</Button>
             {walletFrozen && <p className="small muted">{t(lang, "frozenHint")}</p>}
           </div>
           <div className="stack">
             <span className="small muted">{t(lang, "language")}</span>
             {languageSwitch}
           </div>
-          <label>{t(lang, "name")}<input className="field" value={profileForm.displayName} onChange={(e) => setProfileForm({ ...profileForm, displayName: e.target.value })} /></label>
+          <label>{t(lang, "name")}<Input value={profileForm.displayName} onChange={(e) => setProfileForm({ ...profileForm, displayName: e.target.value })} /></label>
           <label>{t(lang, "region")}
-            <input className="field" list="profile-region-options" value={profileForm.defaultRegion} onChange={(e) => setProfileForm({ ...profileForm, defaultRegion: e.target.value })} placeholder={t(lang, "profileRegionPlaceholder")} />
+            <Input list="profile-region-options" value={profileForm.defaultRegion} onChange={(e) => setProfileForm({ ...profileForm, defaultRegion: e.target.value })} placeholder={t(lang, "profileRegionPlaceholder")} />
           </label>
           <datalist id="profile-region-options">{regionChoices.filter((name) => !isOnlinePlace(name)).map((name) => <option key={name} value={name} />)}</datalist>
           <label>{t(lang, "defaultCity")}
-            <input className="field" list="profile-city-options" value={profileForm.defaultCity} onChange={(e) => setProfileForm({ ...profileForm, defaultCity: e.target.value })} placeholder={t(lang, "profileCityPlaceholder")} />
+            <Input list="profile-city-options" value={profileForm.defaultCity} onChange={(e) => setProfileForm({ ...profileForm, defaultCity: e.target.value })} placeholder={t(lang, "profileCityPlaceholder")} />
           </label>
           <datalist id="profile-city-options">{cities.filter((item) => !profileForm.defaultRegion || item.region.toLocaleLowerCase("pl-PL") === profileForm.defaultRegion.toLocaleLowerCase("pl-PL")).map((item) => <option key={`${item.region}-${item.name}`} value={item.name} />)}</datalist>
           <p className="small muted">{t(lang, "cityHint")}</p>
           {user.defaultCity && !isOnlinePlace(user.defaultCity) && (
-            <button className="ghost" onClick={() => { applyLocation(user.defaultRegion ?? "", user.defaultCity ?? ""); setNotice(""); setTab("market"); }}>
+            <Button variant="outline" onClick={() => { applyLocation(user.defaultRegion ?? "", user.defaultCity ?? ""); setNotice(""); setTab("market"); }}>
               {t(lang, "myCity")}: {`${user.defaultCity}, ${user.defaultRegion}`}
-            </button>
+            </Button>
           )}
-          <label>{t(lang, "unverifiedPayment")}<input className="field" value={profileForm.lightningAddress} onChange={(e) => setProfileForm({ ...profileForm, lightningAddress: e.target.value })} /></label>
-          <p className="small muted">{t(lang, "paymentDestinationHint")}</p>
-          <label>Cashu mint<input className="field" value={profileForm.cashuMint} onChange={(e) => setProfileForm({ ...profileForm, cashuMint: e.target.value })} /></label>
-          <label>Cashu payment request<input className="field" value={profileForm.cashuRequest} onChange={(e) => setProfileForm({ ...profileForm, cashuRequest: e.target.value })} /></label>
-          <label>{t(lang, "unverifiedPayment")} · NIP-05<input className="field" value={profileForm.nostrNip05} onChange={(e) => setProfileForm({ ...profileForm, nostrNip05: e.target.value })} /></label>
-          <button className="primary" onClick={() => api("/api/profile", { method: "PATCH", body: JSON.stringify({ ...profileForm, language: lang }) }).then(() => Promise.all([refreshProfile(), refreshLocations()])).then(() => setNotice(t(lang, "profileSaved"))).catch((err: Error) => setError(err.message))}>{t(lang, "save")}</button>
+          <div className="card pad stack payment-addresses">
+            <h3>{t(lang, "paymentAddresses")}</h3>
+            <p className="small muted">{t(lang, "paymentAddressesHint")}</p>
+            <label>{t(lang, "beyWalletAddress")}<Input value={profileForm.lightningAddress} onChange={(e) => setProfileForm({ ...profileForm, lightningAddress: e.target.value })} placeholder="name@bey.cash" required /></label>
+            <p className="small muted">{t(lang, "paymentDestinationHint")}</p>
+            <label>{t(lang, "lightningPay")}<Input value={profileForm.lightningPay} onChange={(e) => setProfileForm({ ...profileForm, lightningPay: e.target.value })} placeholder="npub1…@npub.cash" required /></label>
+            <p className="small muted">{t(lang, "lightningPayHint")}</p>
+            <Button onClick={() => {
+              if (!profileForm.lightningAddress.trim() || !profileForm.lightningPay.trim()) { setError("payment_addresses_required"); return; }
+              api("/api/profile", { method: "PATCH", body: JSON.stringify({ ...profileForm, language: lang }) }).then(() => Promise.all([refreshProfile(), refreshLocations()])).then(() => setNotice(t(lang, "profileSaved"))).catch((err: Error) => setError(err.message));
+            }}>{t(lang, "savePaymentAddresses")}</Button>
+          </div>
+          <label>{t(lang, "unverifiedPayment")} · NIP-05<Input value={profileForm.nostrNip05} onChange={(e) => setProfileForm({ ...profileForm, nostrNip05: e.target.value })} /></label>
+          <Button onClick={() => api("/api/profile", { method: "PATCH", body: JSON.stringify({ ...profileForm, language: lang }) }).then(() => Promise.all([refreshProfile(), refreshLocations()])).then(() => setNotice(t(lang, "profileSaved"))).catch((err: Error) => setError(err.message))}>{t(lang, "save")}</Button>
 
           <div className="card pad stack">
             <h3>{t(lang, "wallet")}</h3>
@@ -1392,8 +1486,8 @@ export function MarketApp() {
             <p className="small">{t(lang, "solBalance")}: {wallet?.solBalance || "—"} SOL</p>
             <p className="small">{t(lang, "pqmSolana")}: {wallet?.pqmSolana ?? 0} PQM</p>
             <p className="small muted">{t(lang, "pqmComingSoon")}</p>
-            <button className="ghost" onClick={() => navigator.clipboard.writeText(wallet?.solanaAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</button>
-            <button className="primary" onClick={() => refreshWallet(true).catch((err: Error) => setError(err.message))}>{t(lang, "refreshWallet")}</button>
+            <Button variant="outline" onClick={() => navigator.clipboard.writeText(wallet?.solanaAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+            <Button onClick={() => refreshWallet(true).catch((err: Error) => setError(err.message))}>{t(lang, "refreshWallet")}</Button>
             <h3>{t(lang, "orderHistory")}</h3>
             {walletHistory.length === 0 && <p className="small muted">{t(lang, "noTransactions")}</p>}
             {walletHistory.map((item) => (
@@ -1408,26 +1502,26 @@ export function MarketApp() {
             <div className="card pad stack">
               <h3>{t(lang, "adminPanel")}</h3>
               <p className="small muted">{t(lang, "adminHint")}</p>
-              <button className="primary" onClick={() => setNotice(t(lang, "adminCodeViaBot"))}>{t(lang, "sendLoginCode")}</button>
-              <label>{t(lang, "loginCode")}<input className="field" inputMode="numeric" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
-              <button className="ghost" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</button>
-              <label>{t(lang, "adminToken")}<input className="field" value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
-              <button className="ghost" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "token", token: adminToken }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockWithToken")}</button>
+              <Button onClick={() => setNotice(t(lang, "adminCodeViaBot"))}>{t(lang, "sendLoginCode")}</Button>
+              <label>{t(lang, "loginCode")}<Input inputMode="numeric" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
+              <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session")).then((session) => { setStaff(session.staff ?? { role: "super_admin", superAdmin: true, permissions: {} }); setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</Button>
+              <label>{t(lang, "adminToken")}<Input value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
+              <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "token", token: adminToken }) }).then(() => api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session")).then((session) => { setStaff(session.staff ?? { role: "super_admin", superAdmin: true, permissions: {} }); setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockWithToken")}</Button>
             </div>
           )}
-          {isAdmin && <button className="primary" onClick={() => setTab("admin")}>{t(lang, "adminPanel")}</button>}
+          {isAdmin && <Button onClick={() => setTab("admin")}>{t(lang, "adminPanel")}</Button>}
 
           <div className="card pad stack">
             <h3>{t(lang, "botPanel")}</h3>
-            <p className="small muted">@{String(bot?.botUsername ?? "YourMarketBot")} · @{String(bot?.groupUsername ?? "your_marketplace")} · {String(bot?.chatId || "not configured")}</p>
+            <p className="small muted">@YourMarketBot · @your_marketplace_group · {String(bot?.chatId ?? "-1000000000000")}</p>
             <p className="small">{t(lang, "botToken")}: {bot?.botConfigured ? t(lang, "configured") : t(lang, "missingSample")}</p>
             <p className="small">{t(lang, "webhookSecret")}: {bot?.webhookSecretConfigured ? t(lang, "configured") : t(lang, "missing")}</p>
             <p className="small mono">{t(lang, "webhook")}: {String((bot?.webhook as { url?: string } | null)?.url || t(lang, "notRegistered"))}</p>
             <p className="small muted">{t(lang, "botAdminHint")}</p>
-            <button className="ghost" onClick={() => setup("webhook")}>{t(lang, "setupWebhook")}</button>
-            <button className="ghost" onClick={() => setup("menu")}>{t(lang, "setupMenu")}</button>
-            <button className="primary" onClick={() => setup("pin-launcher")}>{t(lang, "pinMarketplace")}</button>
-            <button className="ghost" onClick={() => setup("test-post")}>{t(lang, "testPost")}</button>
+            <Button variant="outline" onClick={() => setup("webhook")}>{t(lang, "setupWebhook")}</Button>
+            <Button variant="outline" onClick={() => setup("menu")}>{t(lang, "setupMenu")}</Button>
+            <Button onClick={() => setup("pin-launcher")}>{t(lang, "pinMarketplace")}</Button>
+            <Button variant="outline" onClick={() => setup("test-post")}>{t(lang, "testPost")}</Button>
           </div>
         </section>
       )}
@@ -1437,12 +1531,12 @@ export function MarketApp() {
           <div className="sheet stack" onClick={(e) => e.stopPropagation()}>
             <h2>{t(lang, "customerAccount")}</h2>
             <p className="small muted">{t(lang, "accountHint")}</p>
-            <button className="primary" onClick={() => startBotLogin().catch((err: Error) => setLoginError(err.message === "bot_token_missing" ? t(lang, "botTokenMissing") : err.message === "rate_limited" ? t(lang, "rateLimited") : err.message))}>{t(lang, "createAccountWallet")}</button>
+            <Button onClick={() => startBotLogin().catch((err: Error) => setLoginError(err.message === "bot_token_missing" ? t(lang, "botTokenMissing") : err.message === "rate_limited" ? t(lang, "rateLimited") : err.message))}>{t(lang, "createAccountWallet")}</Button>
             {loginWait && <p className="small">{t(lang, "telegramLoginWait")}</p>}
             {loginError && <p className="error">{errorLabel(lang, loginError)}</p>}
             <p className="small muted">{t(lang, "telegramWidgetHint")}</p>
             <div ref={widgetHost} hidden={!widgetReady} />
-            <button className="ghost" onClick={() => { setAccountOpen(false); setLoginWait(false); setLoginError(""); }}>{t(lang, "close")}</button>
+            <Button variant="outline" onClick={() => { setAccountOpen(false); setLoginWait(false); setLoginError(""); }}>{t(lang, "close")}</Button>
           </div>
         </div>
       )}
@@ -1463,9 +1557,9 @@ export function MarketApp() {
             <span className="small">{t(lang, "pqmBalance")}: {selected.seller.pqm ?? 0} PQM</span>
             <div className="progress"><span style={{ width: `${selected.seller.progress ?? 0}%` }} /></div>
             {selected.lightningAddress && <p className="small mono">{t(lang, "unverifiedPayment")}: {selected.lightningAddress}</p>}
-            <button className="primary" onClick={() => buy(selected).catch((err: Error) => setError(err.message))}>{t(lang, "buy")}</button>
+            <Button onClick={() => buy(selected).catch((err: Error) => setError(err.message))}>{t(lang, "buy")}</Button>
             {selected.seller.username && <a className="ghost" style={{ textAlign: "center", textDecoration: "none" }} href={`https://t.me/${selected.seller.username}`} target="_blank" rel="noreferrer">{t(lang, "message")}</a>}
-            <button className="ghost" onClick={() => setSelected(null)}>{t(lang, "close")}</button>
+            <Button variant="outline" onClick={() => setSelected(null)}>{t(lang, "close")}</Button>
           </div>
         </div>
       )}
@@ -1477,21 +1571,21 @@ export function MarketApp() {
             <span className="city-pill">{locationLabel(openGroup.region, openGroup.city, lang)}</span>
             <p>{openGroup.description}</p>
             {openGroup.telegramUrl && <a href={openGroup.telegramUrl} target="_blank" rel="noreferrer">{openGroup.telegramUrl}</a>}
-            <button className="primary" onClick={() => {
+            <Button onClick={() => {
               if (!requireAccount()) return;
               api(`/api/groups/${openGroup.id}/membership`, { method: "POST", body: JSON.stringify({ action: openGroup.joined ? "leave" : "join" }) }).then(() => api<{ group: GroupCard; listings: Listing[]; posts: Array<{ id: string; body: string; author: string }> }>(`/api/groups/${openGroup.id}`)).then((data) => setOpenGroup({ ...data.group, listings: data.listings, posts: data.posts })).catch((err: Error) => setError(err.message));
-            }}>{openGroup.joined ? t(lang, "leave") : t(lang, "join")}</button>
+            }}>{openGroup.joined ? t(lang, "leave") : t(lang, "join")}</Button>
             <h3>{t(lang, "posts")}</h3>
             {(openGroup.posts ?? []).map((post) => <p key={post.id} className="small"><strong>{post.author}</strong> {post.body}</p>)}
-            <textarea value={postBody} onChange={(e) => setPostBody(e.target.value)} placeholder={t(lang, "postPlaceholder")} />
-            <button className="ghost" onClick={() => {
+            <Textarea value={postBody} onChange={(e) => setPostBody(e.target.value)} placeholder={t(lang, "postPlaceholder")} />
+            <Button variant="outline" onClick={() => {
               if (!requireAccount()) return;
               api(`/api/groups/${openGroup.id}/posts`, { method: "POST", body: JSON.stringify({ body: postBody }) }).then(() => api<{ group: GroupCard; listings: Listing[]; posts: Array<{ id: string; body: string; author: string }> }>(`/api/groups/${openGroup.id}`)).then((data) => { setPostBody(""); setOpenGroup({ ...data.group, listings: data.listings, posts: data.posts }); }).catch((err: Error) => setError(err.message));
-            }}>{t(lang, "sendPost")}</button>
+            }}>{t(lang, "sendPost")}</Button>
             {(openGroup.listings ?? []).map((listing) => (
-              <button key={listing.id} className="ghost" onClick={() => { setOpenGroup(null); openListing(listing.id).catch((err: Error) => setError(err.message)); }}>{titleOf(listing)}</button>
+              <Button key={listing.id} variant="outline" onClick={() => { setOpenGroup(null); openListing(listing.id).catch((err: Error) => setError(err.message)); }}>{titleOf(listing)}</Button>
             ))}
-            <button className="ghost" onClick={() => setOpenGroup(null)}>{t(lang, "close")}</button>
+            <Button variant="outline" onClick={() => setOpenGroup(null)}>{t(lang, "close")}</Button>
           </div>
         </div>
       )}
@@ -1502,8 +1596,10 @@ export function MarketApp() {
             <h2>{t(lang, "payScreen")}</h2>
             <div className="meta"><span>{checkout.orderId}</span><span>{countdown}</span></div>
             <div className="price">{priceText(checkout.priceSats, checkout.fiat, lang)}</div>
-            <p className="small">{t(lang, "sellerShare")}: {priceText(checkout.sellerSats ?? 0, checkout.sellerFiat, lang)}</p>
-            <p className="small">{t(lang, "platformFee")}: {priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)} → {checkout.feeAddress ?? "admin@bey.cash"}</p>
+            <p className="small">{t(lang, "sellerShare")}: {priceText(checkout.sellerSats ?? 0, checkout.sellerFiat, lang)}{checkout.solana.amount ? ` · ${checkout.solana.amount} SOL` : ""}</p>
+            <p className="small">{t(lang, "platformFee")}: {priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}{checkout.solana.feeSol ? ` · ${checkout.solana.feeSol} SOL` : ""} → {checkout.feeAddress ?? "admin@bey.cash"}</p>
+            <p className="small">{t(lang, "devFund")}: {priceText(checkout.devSats ?? 0, checkout.devFiat, lang)}{checkout.solana.devSol ? ` · ${checkout.solana.devSol} SOL` : ""} → {checkout.feeAddress ?? "admin@bey.cash"}</p>
+            <p className="small">{t(lang, "ownerTotal")}: {priceText(checkout.ownerSats ?? ((checkout.feeSats ?? 0) + (checkout.devSats ?? 0)), checkout.ownerFiat, lang)}{checkout.solana.ownerSol ? ` · ${checkout.solana.ownerSol} SOL` : ""}</p>
             <p className="small muted">{t(lang, "checkoutHint")}</p>
             <p className="small muted">{t(lang, "manualPayHint")}</p>
             <div className="tabs">
@@ -1523,9 +1619,16 @@ export function MarketApp() {
                     </div>
                     <p className="mono">{checkout.sellerPayment.address}</p>
                     <p className="small">{priceText(checkout.sellerSats ?? 0, checkout.sellerFiat, lang)}</p>
-                    <button className="ghost" onClick={() => navigator.clipboard.writeText(checkout.sellerPayment?.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</button>
-                    <button className="ghost" onClick={() => navigator.clipboard.writeText(checkout.sellerPayment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</button>
+                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.sellerPayment?.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.sellerPayment?.copy ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
                     <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.sellerPayment.deepLink}>{t(lang, "openWallet")}</a>
+                    {checkout.sellerLightningPayment && (
+                      <>
+                        <strong>{t(lang, "sellerLightning")}</strong>
+                        <p className="mono">{checkout.sellerLightningPayment.address}</p>
+                        <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.sellerLightningPayment?.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                      </>
+                    )}
                   </>
                 )}
                 {payTab === "solana" && (
@@ -1535,86 +1638,131 @@ export function MarketApp() {
                       <strong>{t(lang, "sellerSolana")}</strong>
                     </div>
                     <p className="mono">{checkout.solana.copy}</p>
-                    <p className="small">{t(lang, "chainAmount")}: {`${checkout.solana.amount ?? "—"} SOL`}</p>
-                    <p className="small">{priceText(checkout.sellerSats ?? 0, checkout.sellerFiat, lang)}</p>
+                    <p className="small"><Badge variant={checkout.solana.live ? "success" : "warning"}>{checkout.solana.status ?? "AWAITING_KEY"}</Badge> {t(lang, "escrowConsole")}</p>
+                    <p className="small">{t(lang, "chainAmount")}: {`${checkout.solana.totalAmount ?? checkout.solana.amount ?? "—"} SOL`}</p>
+                    <p className="small">{t(lang, "sellerShare")}: {checkout.solana.amount ?? "—"} SOL · {priceText(checkout.sellerSats ?? 0, checkout.sellerFiat, lang)}</p>
+                    <p className="small">{t(lang, "platformFee")}: {checkout.solana.feeSol ?? "—"} SOL · {priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}</p>
+                    <p className="small">{t(lang, "devFund")}: {checkout.solana.devSol ?? "—"} SOL · {priceText(checkout.devSats ?? 0, checkout.devFiat, lang)}</p>
+                    <p className="small">{t(lang, "platformFee")}: {checkout.solana.adminAddress ?? "—"}</p>
+                    <p className="small">{t(lang, "devFund")}: {checkout.solana.devAddress ?? checkout.solana.adminAddress ?? "—"}</p>
+                    <p className="small">{t(lang, "ownerTotal")}: {checkout.solana.ownerSol ?? checkout.solana.feeAmount ?? "—"} SOL</p>
+                    <p className="small muted">{t(lang, "solanaSplitHint")}</p>
                     <p className="small muted">{t(lang, "chainQrHint")}</p>
                     <p className="small mono">{t(lang, "solanaReference")}: {checkout.solana.reference ?? "—"}</p>
                     <p className="small mono">{t(lang, "solanaMemo")}: {checkout.solana.memo ?? checkout.orderId}</p>
-                    <button className="ghost" onClick={() => navigator.clipboard.writeText(checkout.solana.copy).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</button>
-                    <button className="ghost" onClick={() => navigator.clipboard.writeText(checkout.solana.qrPayload).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</button>
+                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.solana.copy).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.solana.qrPayload).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
                     <a className="primary" style={{ textAlign: "center", textDecoration: "none" }} href={checkout.solana.deepLink}>{t(lang, "openWallet")}</a>
-                    <button className="primary" onClick={() => {
+                    <Button onClick={() => {
                       if (!checkout.solana.amount) return;
-                      import("@/lib/solana-wallet").then(({ sendSolanaPayment }) => sendSolanaPayment(checkout.solana.address, checkout.solana.amount ?? "", checkout.solana.memo ?? checkout.orderId, checkout.solana.reference ?? "")).then((signature) => {
+                      import("@/lib/solana-wallet").then(({ sendSolanaPayment }) => sendSolanaPayment(checkout.solana.address, checkout.solana.totalAmount ?? checkout.solana.amount ?? "", checkout.solana.memo ?? checkout.orderId, checkout.solana.reference ?? "")).then((signature) => {
                         setProof(signature);
                         return submitProof("solana", signature);
                       }).catch((err: Error) => setError(err.message === "wallet_missing" ? "wallet_missing" : err.message));
-                    }}>{t(lang, "connectWallet")}</button>
+                    }}>{t(lang, "connectWallet")}</Button>
                   </>
                 )}
-                <strong>{t(lang, "payFee")}</strong>
+                <Separator />
+                <Alert><AlertDescription>{t(lang, "platformFee")} · {t(lang, "devFund")} · {checkout.feeAddress ?? "admin@bey.cash"} · {checkout.feeLightning ?? "YOUR_NOSTR_NPUB@npub.cash"}</AlertDescription></Alert>
+                <strong>{t(lang, "platformFee")}</strong>
                 <div className="qr-card">
                   {feeQr ? <img src={feeQr} alt="Fee payment QR" /> : <span>QR</span>}
                   <strong>{checkout.feeAddress ?? "admin@bey.cash"}</strong>
                 </div>
                 <p className="mono">{checkout.feePayment?.address ?? checkout.feeAddress ?? "admin@bey.cash"}</p>
-                <p className="small">{priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}</p>
-                <button className="ghost" onClick={() => navigator.clipboard.writeText(checkout.feePayment?.address ?? checkout.feeAddress ?? "admin@bey.cash").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</button>
-                <button className="ghost" onClick={() => navigator.clipboard.writeText(checkout.feePayment?.copy ?? checkout.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</button>
+                <p className="small">{priceText(checkout.feeSats ?? 0, checkout.feeFiat, lang)}{checkout.solana.feeSol ? ` · ${checkout.solana.feeSol} SOL` : ""}</p>
+                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.feePayment?.address ?? checkout.feeAddress ?? "admin@bey.cash").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copyHandle")}</Button>
+                <p className="mono">{checkout.feeLightningPayment?.address ?? checkout.feeLightning ?? ""}</p>
+                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.feeLightningPayment?.address ?? checkout.feeLightning ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "feeLightning")}</Button>
+                <strong>{t(lang, "devFund")}</strong>
+                <div className="qr-card">
+                  {devQr ? <img src={devQr} alt="Development fund QR" /> : <span>QR</span>}
+                  <strong>{checkout.feeAddress ?? "admin@bey.cash"}</strong>
+                </div>
+                <p className="small">{priceText(checkout.devSats ?? 0, checkout.devFiat, lang)}{checkout.solana.devSol ? ` · ${checkout.solana.devSol} SOL` : ""}</p>
+                <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.devPayment?.copy ?? checkout.feeAddress ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                <p className="small">{t(lang, "ownerTotal")}: {priceText(checkout.ownerSats ?? 0, checkout.ownerFiat, lang)}{checkout.solana.ownerSol ? ` · ${checkout.solana.ownerSol} SOL` : ""}</p>
               </>
             )}
             {payTab === "cashu" && (
               <>
-                <div className="qr-card">
-                  {qr ? <img src={qr} alt="Cashu QR" /> : <span>QR</span>}
-                  <strong>Cashu</strong>
-                </div>
+                <p className="small muted">{t(lang, "cashuSendHint")}</p>
+                <p className="small muted">{t(lang, "cashuAutoCredit")}</p>
+                {!checkout.cashu.mint && !checkout.cashu.address && <p className="small muted">{t(lang, "cashuMissing")}</p>}
+                {checkout.cashu.mint && (
+                  <>
+                    <strong>{t(lang, "sellerCashuMint")}</strong>
+                    <p className="mono">{checkout.cashu.mint}</p>
+                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cashu.mint ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                  </>
+                )}
+                {checkout.cashu.address && (
+                  <>
+                    <strong>{t(lang, "sellerCashuAddress")}</strong>
+                    <div className="qr-card">
+                      {qr ? <img src={qr} alt="Cashu QR" /> : <span>QR</span>}
+                      <strong>Cashu</strong>
+                    </div>
+                    <p className="mono">{checkout.cashu.address}</p>
+                    <Button variant="outline" onClick={() => navigator.clipboard.writeText(checkout.cashu.address ?? "").then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</Button>
+                  </>
+                )}
+                {!checkout.cashu.address && checkout.cashu.mint && (
+                  <div className="qr-card">
+                    {qr ? <img src={qr} alt="Cashu mint QR" /> : <span>QR</span>}
+                    <strong>{t(lang, "sellerCashuMint")}</strong>
+                  </div>
+                )}
                 <p className="small">{priceText(checkout.priceSats, checkout.fiat, lang)}</p>
-                <p className="mono">{checkout.cashu.copy}</p>
-                <button className="ghost" onClick={() => navigator.clipboard.writeText(checkout.cashu.copy).then(() => setNotice(t(lang, "copied")))}>{t(lang, "copy")}</button>
-                <label>{t(lang, "cashuPaste")}<textarea value={proof} onChange={(e) => setProof(e.target.value)} /></label>
-                <button className="primary" onClick={() => submitProof("cashu").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</button>
+                <label>{t(lang, "cashuPaste")}<Textarea value={proof} onChange={(e) => setProof(e.target.value)} /></label>
+                <Button onClick={() => submitProof("cashu").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</Button>
               </>
             )}
             {payTab === "solana" && (
               <>
-                <label>{t(lang, "solanaSig")}<input className="field" value={proof} onChange={(e) => setProof(e.target.value)} /></label>
-                <button className="primary" onClick={() => submitProof("solana").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</button>
+                <label>{t(lang, "solanaSig")}<Input value={proof} onChange={(e) => setProof(e.target.value)} /></label>
+                <Button onClick={() => submitProof("solana").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</Button>
               </>
             )}
             {payTab === "bey" && (
               <>
-                <label>{t(lang, "paymentReference")}<input className="field" value={proof} onChange={(e) => setProof(e.target.value)} /></label>
-                <button className="primary" onClick={() => submitProof("bey").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</button>
-                <button className="ghost" onClick={() => submitProof("manual").catch((err: Error) => setError(err.message))}>{t(lang, "markPaymentSent")}</button>
+                <label>{t(lang, "paymentReference")}<Input value={proof} onChange={(e) => setProof(e.target.value)} /></label>
+                <Button onClick={() => submitProof("bey").catch((err: Error) => setError(err.message))}>{t(lang, "submitProof")}</Button>
+                <Button variant="outline" onClick={() => submitProof("manual").catch((err: Error) => setError(err.message))}>{t(lang, "markPaymentSent")}</Button>
               </>
             )}
-            <button className="ghost" onClick={() => setCheckout(null)}>{t(lang, "close")}</button>
+            <Button variant="outline" onClick={() => setCheckout(null)}>{t(lang, "close")}</Button>
           </div>
         </div>
       )}
 
-      <footer className="card market-footer">
+      <footer className="market-footer">
+        <Card><CardContent className="stack pad">
         <div>
           <h2>{t(lang, "marketStats")}</h2>
           <p className="small muted">{t(lang, "marketStatsHint")}</p>
         </div>
+        <Separator />
         <div className="stats-grid">
-          <div className="stat-card"><span>{t(lang, "statUsers")}</span><strong>{marketStats ? marketStats.usersCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statActiveListings")}</span><strong>{marketStats ? marketStats.activeListingsCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statSold")}</span><strong>{marketStats ? marketStats.soldListingsCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statEscrow")}</span><strong>{marketStats ? marketStats.activeEscrowCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statCommunities")}</span><strong>{marketStats ? marketStats.communitiesCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statCities")}</span><strong>{marketStats ? marketStats.citiesCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statRegions")}</span><strong>{marketStats ? marketStats.regionsCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statWallets")}</span><strong>{marketStats ? marketStats.solanaWalletsCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card"><span>{t(lang, "statHolders")}</span><strong>{marketStats ? marketStats.pqmHoldersCount.toLocaleString(localeFor(lang)) : "—"}</strong></div>
-          <div className="stat-card volume">
+          <Card className="stat-card"><CardContent><span>{t(lang, "statUsers")}</span><strong>{marketStats ? marketStats.usersCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statActiveListings")}</span><strong>{marketStats ? marketStats.activeListingsCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statSold")}</span><strong>{marketStats ? marketStats.soldListingsCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statEscrow")}</span><strong>{marketStats ? marketStats.activeEscrowCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statCommunities")}</span><strong>{marketStats ? marketStats.communitiesCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statCities")}</span><strong>{marketStats ? marketStats.citiesCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statRegions")}</span><strong>{marketStats ? marketStats.regionsCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statWallets")}</span><strong>{marketStats ? marketStats.solanaWalletsCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card"><CardContent><span>{t(lang, "statHolders")}</span><strong>{marketStats ? marketStats.pqmHoldersCount.toLocaleString(localeFor(lang)) : "—"}</strong></CardContent></Card>
+          <Card className="stat-card volume"><CardContent>
             <span>{t(lang, "statVolume")}</span>
             <strong>{marketStats ? priceText(marketStats.totalVolumeSats, marketStats.volumeFiat, lang) : "—"}</strong>
-          </div>
+          </CardContent></Card>
         </div>
+        </CardContent></Card>
+        <a className="group-badge footer-group" href="https://t.me/your_marketplace_group" target="_blank" rel="noreferrer">@your_marketplace_group</a>
+        <Button variant="outline" onClick={() => setDonateOpen(true)}>{t(lang, "donate")}</Button>
       </footer>
+      <DonateDialog lang={lang} open={donateOpen} onOpenChange={setDonateOpen} onCopied={() => setNotice(t(lang, "copied"))} />
 
       <nav className="nav">
         {NAV.map((item) => (

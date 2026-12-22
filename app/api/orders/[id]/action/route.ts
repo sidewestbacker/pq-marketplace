@@ -11,7 +11,7 @@ import {
   refundEscrow,
   releaseEscrow,
 } from "@/lib/escrow";
-import { readAdmin } from "@/lib/admin-auth";
+import { resolveStaff, staffCan } from "@/lib/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +27,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   );
   const order = orders[0];
   if (!order) return json({ error: "not_found" }, 404);
-  const admin = Boolean(await readAdmin());
+  const staff = await resolveStaff();
+  const admin = Boolean(staff && staffCan(staff, "manage_escrow"));
   if (order.buyer_id !== user.id && order.seller_id !== user.id && !admin) return json({ error: "not_found" }, 404);
 
   try {

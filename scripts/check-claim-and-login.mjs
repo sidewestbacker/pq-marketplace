@@ -1,4 +1,3 @@
-process.env.TELEGRAM_ADMIN_IDS = process.env.TELEGRAM_ADMIN_IDS || "1000000001";
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";

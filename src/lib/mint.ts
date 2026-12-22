@@ -1,5 +1,3 @@
-import { platformFeeAddress } from "./fees";
-import { BOT_USERNAME } from "./config";
 import { createHash, randomBytes } from "node:crypto";
 import { sql, withTransaction } from "./db";
 import { newId } from "./ids";
@@ -11,7 +9,7 @@ import {
   verifyProof,
   type MintKey,
 } from "./mint-crypto";
-import { bolt11AmountSats, lightningBackendReady, payBackendInvoice } from "./lightning-backend";
+import { bolt11AmountSats } from "./lightning-backend";
 import { decodeCashuToken, encodeCashuToken, type CashuProof } from "./cashu-token";
 import { decryptSecret, encryptSecret } from "./wallet-crypto";
 
@@ -85,7 +83,7 @@ export async function mintInfo(mintUrl: string) {
     version: "PostQuantumMint/1.0.0",
     description: "Cashu mint for POST QUANTUM MARKETPLACE and Bey Wallet.",
     description_long: "Cashu swap, check, and restore are available. Lightning mint and melt settle manually through Bey Wallet.",
-    contact: [{ method: "telegram", info: `@${BOT_USERNAME}` }],
+    contact: [{ method: "telegram", info: "@YourMarketBot" }],
     motd: "POST QUANTUM MINT is ready. Marketplace payments are sent manually.",
     icon_url: `${mintUrl.replace(/\/$/, "")}/og.jpg`,
     urls: [mintUrl.replace(/\/$/, "")],
@@ -384,28 +382,11 @@ export async function meltFromQuote(quoteId: string, inputs: CashuProof[], outpu
     await sql("update mint_quotes set state = 'UNPAID' where id = $1 and state = 'MELTING'", [quoteId]);
     throw error;
   }
-  if (!lightningBackendReady()) {
-    await withTransaction(async () => {
-      for (const y of spent.ys) await sql("update mint_proofs set state = 'unspent' where y = $1 and state = 'pending'", [y]);
-      await sql("update mint_quotes set state = 'UNPAID' where id = $1 and state = 'MELTING'", [quoteId]);
-    });
-    throw new Error("melt_manual");
-  }
-  const paid = await payBackendInvoice(quote.request);
-  if (!paid) {
-    await withTransaction(async () => {
-      for (const y of spent.ys) await sql("update mint_proofs set state = 'unspent' where y = $1 and state = 'pending'", [y]);
-      await sql("update mint_quotes set state = 'UNPAID' where id = $1 and state = 'MELTING'", [quoteId]);
-    });
-    throw new Error("melt_failed");
-  }
-  for (const y of spent.ys) await sql("update mint_proofs set state = 'spent' where y = $1 and state = 'pending'", [y]);
-  const changeAmount = spent.total - Number(quote.amount);
-  const changeOutputs = outputs.filter((output) => Number(output.amount) > 0);
-  const changeTotal = changeOutputs.reduce((sum, output) => sum + Number(output.amount), 0);
-  const signatures = changeTotal === changeAmount && changeOutputs.length > 0 ? await signOutputs(changeOutputs) : [];
-  await sql("update mint_quotes set state = 'PAID' where id = $1 and state = 'MELTING'", [quoteId]);
-  return { paid: true, state: "PAID", payment_preimage: null, change: signatures };
+  await withTransaction(async () => {
+    for (const y of spent.ys) await sql("update mint_proofs set state = 'unspent' where y = $1 and state = 'pending'", [y]);
+    await sql("update mint_quotes set state = 'UNPAID' where id = $1 and state = 'MELTING'", [quoteId]);
+  });
+  throw new Error("melt_manual");
 }
 
 export async function lockCashuToken(token: string, escrowId: string, minimum: number) {
@@ -440,7 +421,7 @@ export async function mintPublicStatus(mintUrl: string) {
     lightningConnected: false,
     lightningBackend: "manual",
     statusText: "POST QUANTUM MINT is ready. Marketplace payments are sent manually.",
-    feeAddress: platformFeeAddress(),
+    feeAddress: "admin@bey.cash",
     feeTotalSats: Number(fees[0]?.total ?? 0),
     feeCount: Number(fees[0]?.count ?? 0),
   };

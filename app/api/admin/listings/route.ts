@@ -1,4 +1,4 @@
-import { isAdminResponse, json, readBody, requireAdmin } from "@/lib/http";
+import { isAdminResponse, json, readBody, requirePermission } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { LISTING_SELECT, mapListing, type ListingRow } from "@/lib/listings";
 import { cleanText } from "@/lib/validate";
@@ -7,7 +7,7 @@ import { isOnlinePlace } from "@/lib/cities";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_listings");
   if (isAdminResponse(admin)) return admin;
   const q = cleanText(new URL(request.url).searchParams.get("q"), 80);
   const params: unknown[] = [];
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_listings");
   if (isAdminResponse(admin)) return admin;
   const body = await readBody(request).catch(() => null);
   const id = typeof body?.id === "string" ? body.id : "";

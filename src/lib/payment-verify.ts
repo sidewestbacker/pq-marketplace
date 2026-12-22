@@ -48,6 +48,20 @@ export async function quoteChainAmounts(priceSats: number): Promise<{ solanaLamp
   };
 }
 
+export async function solSplitForSats(priceSats: number, feeSats: number, devSats: number): Promise<{ totalSol: string; sellerSol: string; feeSol: string; devSol: string; ownerSol: string } | null> {
+  if (!Number.isInteger(priceSats) || priceSats <= 0) return null;
+  const quote = await quoteChainAmounts(priceSats);
+  const parts = splitLamports(BigInt(quote.solanaLamports), feeSats, priceSats, devSats);
+  const show = (value: bigint) => (value > 0n ? formatChainAmount(value.toString(), 9) : "0");
+  return {
+    totalSol: formatChainAmount(quote.solanaLamports, 9),
+    sellerSol: show(parts.sellerLamports),
+    feeSol: show(parts.feeLamports),
+    devSol: show(parts.devLamports),
+    ownerSol: show(parts.ownerLamports),
+  };
+}
+
 export function formatChainAmount(raw: string, decimals: number): string {
   const value = BigInt(raw);
   const base = 10n ** BigInt(decimals);
@@ -133,6 +147,63 @@ export function solanaCreditLamports(
   if (!Number.isFinite(before) || !Number.isFinite(after)) return 0n;
   const delta = BigInt(Math.trunc(Number(after))) - BigInt(Math.trunc(Number(before)));
   return delta > 0n ? delta : 0n;
+}
+
+export function splitLamports(totalLamports: bigint, feeSats: number, priceSats: number, devSats = 0): { sellerLamports: bigint; feeLamports: bigint; devLamports: bigint; ownerLamports: bigint } {
+  const price = BigInt(Math.max(1, priceSats));
+  const feeLamports = (totalLamports * BigInt(Math.max(0, feeSats))) / price;
+  const devLamports = (totalLamports * BigInt(Math.max(0, devSats))) / price;
+  const ownerLamports = feeLamports + devLamports;
+  return { sellerLamports: totalLamports - ownerLamports, feeLamports, devLamports, ownerLamports };
+}
+
+export async function verifySolanaEscrowPayment(
+  signature: string,
+  expected: {
+    escrowAddress: string;
+    adminAddress: string;
+    devAddress?: string;
+    sellerLamports: bigint;
+    feeLamports: bigint;
+    devLamports?: bigint;
+    totalLamports: bigint;
+    reference: string;
+    memo: string;
+    notBeforeMs: number;
+  },
+  rpc: Rpc = (method, params) => rpcCall(solanaRpc(), method, params),
+): Promise<"split" | "full" | null> {
+  try {
+    if (!expected.escrowAddress || !expected.adminAddress || !expected.reference || !expected.memo || expected.totalLamports <= 0n) return null;
+    const statuses = (await rpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }])) as {
+      value?: Array<{ err?: unknown; confirmationStatus?: string | null } | null>;
+    };
+    const status = statuses?.value?.[0];
+    if (!status || status.err) return null;
+    if (status.confirmationStatus !== "confirmed" && status.confirmationStatus !== "finalized") return null;
+    const tx = (await rpc("getTransaction", [
+      signature,
+      { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+    ])) as SolanaPaymentTx | null;
+    if (!tx || tx.meta?.err) return null;
+    if (!Number.isFinite(tx.blockTime) || Number(tx.blockTime) < Math.floor(expected.notBeforeMs / 1000)) return null;
+    if (!solanaHasReference(tx, expected.reference)) return null;
+    if (!solanaMemoTexts(tx).includes(expected.memo)) return null;
+    const escrowCredit = solanaCreditLamports(tx, expected.escrowAddress);
+    const adminCredit = solanaCreditLamports(tx, expected.adminAddress);
+    const devAddress = expected.devAddress && expected.devAddress !== expected.adminAddress ? expected.devAddress : expected.adminAddress;
+    const devCredit = solanaCreditLamports(tx, devAddress);
+    const devLamports = expected.devLamports ?? 0n;
+    const ownerLamports = expected.feeLamports + devLamports;
+    const splitPaid = devAddress === expected.adminAddress
+      ? adminCredit >= ownerLamports
+      : adminCredit >= expected.feeLamports && devCredit >= devLamports;
+    if (escrowCredit >= expected.sellerLamports && splitPaid && ownerLamports > 0n) return "split";
+    if (escrowCredit >= expected.totalLamports) return "full";
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function verifySolanaPayment(

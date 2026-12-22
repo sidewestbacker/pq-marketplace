@@ -1,21 +1,21 @@
 import { adminIds, botToken, chatId, webhookSecret, BOT_USERNAME, GROUP_USERNAME } from "@/lib/config";
 import { json } from "@/lib/http";
-import { readAdmin } from "@/lib/admin-auth";
+import { resolveStaff } from "@/lib/permissions";
 import { storedAppUrl, telegramApi } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const admin = await readAdmin();
+  const staff = await resolveStaff();
   const tokenReady = botToken() !== "";
-  const isAdmin = Boolean(admin);
+  const isAdmin = Boolean(staff?.superAdmin);
   if (!isAdmin) {
     return json({
       botConfigured: tokenReady,
       botUsername: BOT_USERNAME,
       groupUsername: GROUP_USERNAME,
       canSetup: false,
-      telegramSession: admin?.method === "telegram",
+      telegramSession: false,
     });
   }
   let webhook: { url?: string; pending?: number; lastError?: string } | null = null;

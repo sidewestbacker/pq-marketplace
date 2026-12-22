@@ -125,7 +125,7 @@ export async function POST(request: Request) {
         await telegramApi("sendMessage", { chat_id: chatId, text: botText(lang, "loginExpired") });
         return json({ ok: true });
       }
-      const loginBase = appUrl || process.env.PQ_BASE_URL?.trim() || "http://127.0.0.1:3000";
+      const loginBase = appUrl || "https://your-marketplace.example.com";
       const loginUrl = `${loginBase.replace(/\/$/, "")}/#login_code=${confirmed.code}`;
       await telegramApi("sendMessage", {
         chat_id: chatId,

@@ -1,12 +1,12 @@
 import { botToken, chatId, webhookSecret } from "@/lib/config";
-import { isAdminResponse, json, readBody, requireAdmin, safeAppUrl } from "@/lib/http";
+import { isAdminResponse, json, readBody, requirePermission, safeAppUrl } from "@/lib/http";
 import { rememberAppUrl, telegramApi } from "@/lib/telegram";
 import { cleanMultiline } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("super");
   if (isAdminResponse(admin)) return admin;
   if (!botToken()) return json({ error: "bot_token_missing" }, 409);
 
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
       text: [
         "POST QUANTUM MARKETPLACE",
         "",
-        "Marketplace — wersja Web.",
+        "Marketplace grupy @your_marketplace_group — wersja Web.",
         "Produkty fizyczne w miastach i regionach.",
         "Płatności: Bey Wallet QR i Solana.",
         "",

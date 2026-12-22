@@ -4,12 +4,12 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "POST QUANTUM MARKETPLACE",
-  description: "Rynek produktów fizycznych w miastach, z płatnością Bey Wallet QR.",
+  description: "Markt für physische Produkte in Städten, mit Escrow und Zahlung per Bey Wallet, Cashu oder Solana.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="pl">
+    <html lang="de">
       <head>
         <meta property="og:title" content="POST QUANTUM MARKETPLACE" />
         <meta property="og:image" content="/og.jpg" />

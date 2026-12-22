@@ -1,4 +1,4 @@
-import { isAdminResponse, json, readBody, requireAdmin } from "@/lib/http";
+import { isAdminResponse, json, readBody, requirePermission } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { auditAdmin } from "@/lib/admin-audit";
 import {
@@ -17,7 +17,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_pqm");
   if (isAdminResponse(admin)) return admin;
   const treasury = await sql<{ pqm_balance: string | number }>("select pqm_balance from users where id = $1", [TREASURY_ID]);
   const ledger = await sql<{ user_id: string; delta: string | number; kind: string; created_at: string }>(
@@ -34,7 +34,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_pqm");
   if (isAdminResponse(admin)) return admin;
   const body = await readBody(request).catch(() => null);
   if (!body) return json({ error: "invalid_body" }, 400);
@@ -43,19 +43,19 @@ export async function POST(request: Request) {
   try {
     if (action === "mint") {
       if (!Number.isInteger(amount) || amount <= 0) return json({ error: "invalid_amount" }, 400);
-      await mintPqm(amount, admin.telegramId);
+      await mintPqm(amount, admin.actor);
     } else if (action === "burn") {
       if (!Number.isInteger(amount) || amount <= 0) return json({ error: "invalid_amount" }, 400);
-      await burnPqm(amount, admin.telegramId);
+      await burnPqm(amount, admin.actor);
     } else if (action === "grant") {
       const userId = typeof body.userId === "string" ? body.userId : "";
       if (!Number.isInteger(amount) || amount <= 0 || !userId) return json({ error: "invalid_amount" }, 400);
-      await grantPqm(userId, amount, admin.telegramId);
+      await grantPqm(userId, amount, admin.actor);
     } else if (action === "transfer") {
       const fromId = typeof body.fromUserId === "string" ? body.fromUserId : TREASURY_ID;
       const toId = typeof body.toUserId === "string" ? body.toUserId : "";
       if (!Number.isInteger(amount) || amount <= 0 || !toId) return json({ error: "invalid_amount" }, 400);
-      await transferPqm(fromId, toId, amount, admin.telegramId);
+      await transferPqm(fromId, toId, amount, admin.actor);
     } else if (action === "settings") {
       const solanaMint = typeof body.solanaMint === "string" ? body.solanaMint.trim() : typeof body.spl === "string" ? body.spl.trim() : null;
       if (solanaMint !== null) {
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
     } else {
       return json({ error: "unknown_action" }, 400);
     }
-    await auditAdmin(admin.telegramId, `token_${action}`, typeof body.userId === "string" ? body.userId : TREASURY_ID, String(amount || ""));
+    await auditAdmin(admin.actor, `token_${action}`, typeof body.userId === "string" ? body.userId : TREASURY_ID, String(amount || ""));
     return json({ ok: true });
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "token_action_failed" }, 400);

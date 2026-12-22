@@ -5,9 +5,10 @@ import { botText, langForTelegramId } from "@/lib/bot-copy";
 import { notifyUser, appButton, storedAppUrl } from "@/lib/telegram";
 import { mapOrder, ORDER_SELECT, type OrderRow } from "@/lib/orders";
 import { ensureEscrow, escrowTimeline, publicEscrow, sweepAutoRelease } from "@/lib/escrow";
-import { splitPrice } from "@/lib/fees";
+import { splitFromStored, splitPrice } from "@/lib/fees";
 import { isOnlinePlace } from "@/lib/cities";
 import { fiatForSats, getRates } from "@/lib/rates";
+import { solSplitForSats } from "@/lib/payment-verify";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +24,8 @@ export async function GET() {
   const orders = [];
   for (const row of rows) {
     const escrow = await ensureEscrow(row.id);
-    const split = splitPrice(Number(row.price_sats), escrow.fee_percent);
+    const split = splitFromStored(Number(escrow.price_sats), Number(escrow.seller_sats), Number(escrow.fee_sats), Number(escrow.dev_sats ?? 0));
+    const sol = await solSplitForSats(split.priceSats, split.feeSats, split.devSats).catch(() => null);
     orders.push({
       ...mapOrder(row, user.id),
       fiat: fiatForSats(Number(row.price_sats), rates),
@@ -33,6 +35,12 @@ export async function GET() {
         ...split,
         sellerFiat: fiatForSats(split.sellerSats, rates),
         feeFiat: fiatForSats(split.feeSats, rates),
+        devFiat: fiatForSats(split.devSats, rates),
+        ownerFiat: fiatForSats(split.ownerSats, rates),
+        sellerSol: sol?.sellerSol ?? null,
+        feeSol: sol?.feeSol ?? null,
+        devSol: sol?.devSol ?? null,
+        ownerSol: sol?.ownerSol ?? null,
       },
     });
   }

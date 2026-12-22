@@ -1,5 +1,6 @@
 import { clearSessionCookie, loginTelegram, publicUser, readSession } from "@/lib/auth";
-import { grantTelegramAdmin, readAdmin, signOutAdmin } from "@/lib/admin-auth";
+import { grantTelegramAdmin, signOutAdmin } from "@/lib/admin-auth";
+import { resolveStaff } from "@/lib/permissions";
 import { botToken } from "@/lib/config";
 import { json, readBody } from "@/lib/http";
 import { ensureCustomerWallets } from "@/lib/wallets";
@@ -7,9 +8,12 @@ import { ensureCustomerWallets } from "@/lib/wallets";
 export const dynamic = "force-dynamic";
 
 async function sessionPayload(user: Awaited<ReturnType<typeof readSession>>) {
-  const admin = await readAdmin();
+  const resolved = await resolveStaff();
+  const staff = resolved
+    ? { role: resolved.role, superAdmin: resolved.superAdmin, permissions: resolved.permissions }
+    : null;
   if (!user) {
-    return { user: null, needsAccount: true, telegram: false, botConfigured: botToken() !== "", isAdmin: Boolean(admin) };
+    return { user: null, needsAccount: true, telegram: false, botConfigured: botToken() !== "", isAdmin: Boolean(staff), staff };
   }
   await ensureCustomerWallets(user.id);
   return {
@@ -17,7 +21,8 @@ async function sessionPayload(user: Awaited<ReturnType<typeof readSession>>) {
     needsAccount: false,
     telegram: true,
     botConfigured: botToken() !== "",
-    isAdmin: Boolean(admin),
+    isAdmin: Boolean(staff),
+    staff,
   };
 }
 

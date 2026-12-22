@@ -38,7 +38,7 @@ export async function marketplaceStats(): Promise<MarketplaceStats> {
         where telegram_id is not null
           and is_seed = false
           and coalesce(banned, false) = false
-          and id not in ('escrow_platform', 'pqm_treasury'))::text as users_count,
+          and id not in ('escrow_platform', 'pqm_treasury', 'fee_admin'))::text as users_count,
       (select count(*) from listings l where ${PUBLIC_CITY_LISTING})::text as active_listings_count,
       (select count(*) from orders where status in ('released', 'completed'))::text as sold_listings_count,
       (select count(*) from escrows where state in ('funded_locked', 'delivered', 'disputed'))::text as active_escrow_count,
@@ -52,9 +52,9 @@ export async function marketplaceStats(): Promise<MarketplaceStats> {
         where solana_address is not null and solana_address <> ''
           and telegram_id is not null
           and is_seed = false
-          and id not in ('escrow_platform', 'pqm_treasury'))::text as solana_wallets_count,
+          and id not in ('escrow_platform', 'pqm_treasury', 'fee_admin'))::text as solana_wallets_count,
       (select count(*) from users
-        where id not in ('escrow_platform', 'pqm_treasury')
+        where id not in ('escrow_platform', 'pqm_treasury', 'fee_admin')
           and is_seed = false
           and coalesce(banned, false) = false
           and (coalesce(pqm_balance, 0) + coalesce(pqm_solana, 0)) >= $1)::text as pqm_holders_count`,

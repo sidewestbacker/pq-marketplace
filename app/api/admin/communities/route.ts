@@ -1,4 +1,4 @@
-import { isAdminResponse, json, readBody, requireAdmin } from "@/lib/http";
+import { isAdminResponse, json, readBody, requirePermission } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { displayPlace, isOnlinePlace, normalizePlace, placeKey } from "@/lib/cities";
 import { cleanMultiline, cleanText } from "@/lib/validate";
@@ -6,7 +6,7 @@ import { cleanMultiline, cleanText } from "@/lib/validate";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_communities");
   if (isAdminResponse(admin)) return admin;
   const groups = await sql<{
     id: string;
@@ -40,7 +40,7 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_communities");
   if (isAdminResponse(admin)) return admin;
   const body = await readBody(request).catch(() => null);
   if (!body) return json({ error: "invalid_body" }, 400);

@@ -11,10 +11,10 @@ import { locationDirectory, rememberLocation } from "@/lib/locations";
 import {
   cleanMultiline,
   cleanText,
-  isCashuRequest,
-  isHttpsUrl,
-  isLightningAddress,
   isPhotoRef,
+  mintForLightningPay,
+  normalizeBeyAddress,
+  normalizeLightningPay,
 } from "@/lib/validate";
 
 export const dynamic = "force-dynamic";
@@ -127,14 +127,15 @@ export async function POST(request: Request) {
   );
   if (!place) return json({ error: "location_required" }, 400);
 
-  const lightningAddress = cleanText(body.lightningAddress, 120).toLowerCase() || user.lightningAddress || "";
-  const cashuMint = cleanText(body.cashuMint, 200) || user.cashuMint || "";
-  const cashuRequest = cleanText(body.cashuRequest, 4000);
+  const lightningAddress = normalizeBeyAddress(cleanText(body.ecashAddress ?? body.beyWalletAddress ?? body.lightningAddress, 160) || user.lightningAddress || "");
+  const lightningPay = normalizeLightningPay(cleanText(body.lightningPay, 180) || user.lightningPay || "");
+  const cashuMint = mintForLightningPay(lightningPay || "");
+  const cashuRequest = lightningAddress?.startsWith("npub1") ? lightningAddress : "";
   const paymentUri = cleanText(body.paymentUri, 2000);
-  if (lightningAddress && !isLightningAddress(lightningAddress)) return json({ error: "invalid_lightning" }, 400);
-  if (reservedBeyAddress(lightningAddress)) return json({ error: "reserved_address" }, 409);
-  if (cashuMint && !isHttpsUrl(cashuMint)) return json({ error: "invalid_mint" }, 400);
-  if (cashuRequest && !isCashuRequest(cashuRequest)) return json({ error: "invalid_cashu_request" }, 400);
+  if (lightningAddress === null) return json({ error: "invalid_lightning" }, 400);
+  if (lightningPay === null) return json({ error: "invalid_lightning_pay" }, 400);
+  if (!lightningAddress || !lightningPay) return json({ error: "payment_addresses_required" }, 400);
+  if (reservedBeyAddress(lightningAddress) || reservedBeyAddress(lightningPay)) return json({ error: "reserved_address" }, 409);
   if (paymentUri && !/^(lightning:)?(lnbc|lnurl|ln)[a-z0-9]+$/i.test(paymentUri) && !/^lightning:[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(paymentUri)) {
     return json({ error: "invalid_payment_uri" }, 400);
   }
@@ -152,11 +153,11 @@ export async function POST(request: Request) {
     `insert into listings (
       id, seller_id, type, category, title_pl, title_en, description_pl, description_en, price_sats, photo_url,
       delivery_note, item_condition, location, shipping, turnaround, scope,
-      lightning_address, cashu_mint, cashu_request, payment_uri, auto_post, city, region, group_id
+      lightning_address, cashu_mint, cashu_request, payment_uri, auto_post, city, region, group_id, lightning_pay
     ) values (
       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,
       $11,$12,$13,$14,$15,$16,
-      $17,$18,$19,$20,$21,$22,$23,$24
+      $17,$18,$19,$20,$21,$22,$23,$24,$25
     )`,
     [
       id,
@@ -183,6 +184,7 @@ export async function POST(request: Request) {
       place.city,
       place.region,
       groupId,
+      lightningPay,
     ],
   );
 

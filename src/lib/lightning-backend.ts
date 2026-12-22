@@ -102,21 +102,8 @@ export async function backendInvoicePaid(paymentHash: string): Promise<boolean> 
   return info.settled === true || info.state === "SETTLED";
 }
 
-export async function payBackendInvoice(bolt11: string): Promise<boolean> {
-  const kind = lightningBackendKind();
-  if (kind === "none") return false;
-  if (kind === "lnbits") {
-    const paid = await lnbits("/api/v1/payments", {
-      method: "POST",
-      body: JSON.stringify({ out: true, bolt11 }),
-    });
-    return paid.paid === true || typeof paid.payment_hash === "string";
-  }
-  const paid = await lnd("/v1/channels/transactions", {
-    method: "POST",
-    body: JSON.stringify({ payment_request: bolt11 }),
-  });
-  return !paid.payment_error;
+export async function payBackendInvoice(_bolt11: string): Promise<boolean> {
+  return false;
 }
 
 export function bolt11AmountSats(invoice: string): number | null {

@@ -22,6 +22,7 @@ export type ListingRow = {
   turnaround: string | null;
   scope: string | null;
   lightning_address: string | null;
+  lightning_pay: string | null;
   cashu_mint: string | null;
   cashu_request: string | null;
   payment_uri: string | null;
@@ -78,6 +79,7 @@ export async function mapListing(row: ListingRow) {
     region: row.region,
     shipping: row.shipping,
     lightningAddress: row.lightning_address,
+    lightningPay: row.lightning_pay ?? null,
     cashuMint: row.cashu_mint,
     cashuRequest: row.cashu_request,
     paymentUri: row.payment_uri,

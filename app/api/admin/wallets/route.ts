@@ -1,4 +1,4 @@
-import { isAdminResponse, json, readBody, requireAdmin } from "@/lib/http";
+import { isAdminResponse, json, readBody, requirePermission } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { refreshOnchainPqm, solNativeBalance } from "@/lib/chain-balances";
 import { auditAdmin } from "@/lib/admin-audit";
@@ -16,6 +16,9 @@ type WalletRow = {
   username: string | null;
   telegram_id: string | null;
   lightning_address: string | null;
+  lightning_pay: string | null;
+  cashu_mint: string | null;
+  cashu_request: string | null;
   solana_address: string | null;
   wallet_frozen: boolean;
   sats_balance: string | number;
@@ -23,7 +26,7 @@ type WalletRow = {
   pqm_solana: string | number;
 };
 
-const WALLET_SELECT = `select id, display_name, username, telegram_id, lightning_address, solana_address, wallet_frozen, sats_balance, pqm_balance, pqm_solana
+const WALLET_SELECT = `select id, display_name, username, telegram_id, lightning_address, lightning_pay, cashu_mint, cashu_request, solana_address, wallet_frozen, sats_balance, pqm_balance, pqm_solana
      from users`;
 
 async function loadWalletRow(id: string): Promise<WalletRow | null> {
@@ -51,12 +54,12 @@ function numericBalance(value: string): number {
 }
 
 export async function GET(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("view_wallets");
   if (isAdminResponse(admin)) return admin;
   const refresh = new URL(request.url).searchParams.get("refresh") !== "0";
   const rows = await sql<WalletRow>(
     `${WALLET_SELECT}
-     where id not in ('escrow_platform', 'pqm_treasury')
+     where id not in ('escrow_platform', 'pqm_treasury', 'fee_admin')
      order by created_at desc`,
   );
   const wallets = await mapPool(rows, refresh ? 4 : 8, async (original) => {
@@ -75,6 +78,9 @@ export async function GET(request: Request) {
       username: row.username,
       telegramId: row.telegram_id,
       beyWallet: row.lightning_address,
+      lightningPay: row.lightning_pay,
+      cashuMint: row.cashu_mint,
+      cashuAddress: row.cashu_request,
       solanaAddress: row.solana_address,
       frozen: row.wallet_frozen,
       satsBalance: Number(row.sats_balance),
@@ -108,7 +114,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("manage_wallets");
   if (isAdminResponse(admin)) return admin;
   const body = await readBody(request).catch(() => null);
   if (!body) return json({ error: "invalid_body" }, 400);
@@ -119,30 +125,30 @@ export async function POST(request: Request) {
     if (action === "freeze" || action === "unfreeze") {
       if (!userId || userId === "escrow_platform" || userId === TREASURY_ID) return json({ error: "not_found" }, 404);
       await sql("update users set wallet_frozen = $2 where id = $1", [userId, action === "freeze"]);
-      await auditAdmin(admin.telegramId, action, userId);
+      await auditAdmin(admin.actor, action, userId);
       return json({ ok: true });
     }
     if (action === "adjust_sats" || action === "adjust_pqm") {
       const delta = body.direction === "debit" ? -Math.abs(amount) : Math.abs(amount);
       if (!Number.isInteger(Math.abs(amount)) || amount <= 0) return json({ error: "invalid_amount" }, 400);
-      if (action === "adjust_sats") await adjustSats(userId, delta, admin.telegramId, "admin_adjust", undefined, String(body.note ?? ""));
-      else await adjustPqm(userId, delta, admin.telegramId, String(body.note ?? "admin adjust"));
-      await auditAdmin(admin.telegramId, action, userId, String(delta));
+      if (action === "adjust_sats") await adjustSats(userId, delta, admin.actor, "admin_adjust", undefined, String(body.note ?? ""));
+      else await adjustPqm(userId, delta, admin.actor, String(body.note ?? "admin adjust"));
+      await auditAdmin(admin.actor, action, userId, String(delta));
       return json({ ok: true });
     }
     if (action === "transfer_sats" || action === "transfer_pqm") {
       const toId = typeof body.toUserId === "string" && body.toUserId ? body.toUserId : TREASURY_ID;
       if (!Number.isInteger(amount) || amount <= 0) return json({ error: "invalid_amount" }, 400);
-      if (action === "transfer_sats") await transferSats(userId, toId, amount, admin.telegramId);
-      else await transferPqm(userId, toId, amount, admin.telegramId);
-      await auditAdmin(admin.telegramId, action, userId, `${amount} -> ${toId}`);
+      if (action === "transfer_sats") await transferSats(userId, toId, amount, admin.actor);
+      else await transferPqm(userId, toId, amount, admin.actor);
+      await auditAdmin(admin.actor, action, userId, `${amount} -> ${toId}`);
       return json({ ok: true });
     }
     if (action === "sweep_solana") {
       const destination = typeof body.destination === "string" ? body.destination.trim() : "";
       const chainAmount = typeof body.chainAmount === "string" ? body.chainAmount : String(body.chainAmount ?? "");
       const hash = await sweepSolana(userId, destination, chainAmount);
-      await auditAdmin(admin.telegramId, action, userId, `${chainAmount} -> ${destination} ${hash}`);
+      await auditAdmin(admin.actor, action, userId, `${chainAmount} -> ${destination} ${hash}`);
       return json({ ok: true, hash });
     }
     if (action === "sweep_evm") return json({ error: "invalid_network" }, 400);

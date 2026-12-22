@@ -1,4 +1,4 @@
-import { isAdminResponse, json, requireAdmin } from "@/lib/http";
+import { isAdminResponse, json, requirePermission } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { sweepAutoRelease } from "@/lib/escrow";
 import { mintPublicStatus } from "@/lib/mint";
@@ -8,7 +8,7 @@ import { fiatForSats, getRates } from "@/lib/rates";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const admin = await requireAdmin();
+  const admin = await requirePermission("any");
   if (isAdminResponse(admin)) return admin;
   await sweepAutoRelease();
   const stats = await sql<{

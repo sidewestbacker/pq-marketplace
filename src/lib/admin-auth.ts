@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
+import { cookieSecure } from "./cookie-secure";
 import { adminAccessToken, isVerifiedAdminIdentity, OWNER_TELEGRAM_ID } from "./config";
 import { sql } from "./db";
 import { newId, newSessionId } from "./ids";
@@ -46,7 +47,7 @@ export async function setAdminCookie(sessionId: string): Promise<void> {
   jar.set(COOKIE, sessionId, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: await cookieSecure(),
     path: "/",
     maxAge: SESSION_TTL_MS / 1000,
   });
@@ -54,7 +55,7 @@ export async function setAdminCookie(sessionId: string): Promise<void> {
 
 export async function clearAdminCookie(): Promise<void> {
   const jar = await cookies();
-  jar.set(COOKIE, "", { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 0 });
+  jar.set(COOKIE, "", { httpOnly: true, sameSite: "lax", secure: await cookieSecure(), path: "/", maxAge: 0 });
 }
 
 async function createAdminSession(telegramId: string, method: AdminSession["method"]): Promise<AdminSession> {
