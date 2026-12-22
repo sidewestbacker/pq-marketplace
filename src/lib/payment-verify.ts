@@ -1,0 +1,178 @@
+import { solanaRpc } from "./chain-balances";
+
+type Rpc = (method: string, params: unknown[]) => Promise<unknown>;
+
+async function rpcCall(url: string, method: string, params: unknown[]): Promise<unknown> {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", "user-agent": "post-quantum-marketplace" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    signal: AbortSignal.timeout(8000),
+  });
+  const json = (await response.json()) as { result?: unknown; error?: { message?: string } };
+  if (json.error) throw new Error(json.error.message || "rpc_error");
+  return json.result;
+}
+
+async function spotUsd(symbol: "BTC" | "SOL"): Promise<number> {
+  const response = await fetch(`https://api.coinbase.com/v2/prices/${symbol}-USD/spot`, {
+    signal: AbortSignal.timeout(4000),
+    headers: { accept: "application/json" },
+  });
+  if (!response.ok) throw new Error("rate_unavailable");
+  const body = (await response.json()) as { data?: { amount?: string } };
+  const amount = Number(body.data?.amount);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("rate_unavailable");
+  return amount;
+}
+
+function scaled(amount: number): bigint {
+  return BigInt(Math.round(amount * 1e8));
+}
+
+export function chainAmountFromSats(sats: number, btcUsd: number, assetUsd: number, decimals: number): bigint {
+  if (!Number.isInteger(sats) || sats <= 0) throw new Error("invalid_amount");
+  const asset = scaled(assetUsd);
+  if (asset <= 0n) throw new Error("rate_unavailable");
+  const numerator = BigInt(sats) * scaled(btcUsd) * 10n ** BigInt(decimals);
+  const denominator = 100_000_000n * asset;
+  const amount = (numerator + denominator - 1n) / denominator;
+  if (amount <= 0n) throw new Error("invalid_amount");
+  return amount;
+}
+
+export async function quoteChainAmounts(priceSats: number): Promise<{ solanaLamports: string }> {
+  const [btcUsd, solUsd] = await Promise.all([spotUsd("BTC"), spotUsd("SOL")]);
+  return {
+    solanaLamports: chainAmountFromSats(priceSats, btcUsd, solUsd, 9).toString(),
+  };
+}
+
+export function formatChainAmount(raw: string, decimals: number): string {
+  const value = BigInt(raw);
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  const fraction = (value % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
+}
+
+const MEMO_PROGRAMS = new Set([
+  "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr",
+  "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo",
+]);
+
+type SolanaAccountKey = string | { pubkey?: string };
+type SolanaInstruction = {
+  program?: string;
+  programId?: string;
+  parsed?: unknown;
+  data?: string;
+};
+
+export type SolanaPaymentTx = {
+  blockTime?: number | null;
+  meta?: {
+    err?: unknown;
+    preBalances?: number[];
+    postBalances?: number[];
+    innerInstructions?: Array<{ instructions?: SolanaInstruction[] }> | null;
+  } | null;
+  transaction?: {
+    message?: {
+      accountKeys?: SolanaAccountKey[];
+      instructions?: SolanaInstruction[];
+    };
+  };
+};
+
+function accountKey(key: SolanaAccountKey | undefined): string {
+  if (!key) return "";
+  return typeof key === "string" ? key : key.pubkey ?? "";
+}
+
+function instructionList(tx: SolanaPaymentTx): SolanaInstruction[] {
+  const outer = tx.transaction?.message?.instructions ?? [];
+  const inner = (tx.meta?.innerInstructions ?? []).flatMap((group) => group.instructions ?? []);
+  return [...outer, ...inner];
+}
+
+export function solanaMemoTexts(tx: SolanaPaymentTx | null): string[] {
+  if (!tx) return [];
+  const texts: string[] = [];
+  for (const instruction of instructionList(tx)) {
+    const programId = instruction.programId ?? "";
+    const isMemo = instruction.program === "spl-memo" || MEMO_PROGRAMS.has(programId);
+    if (!isMemo) continue;
+    if (typeof instruction.parsed === "string" && instruction.parsed) texts.push(instruction.parsed);
+    else if (instruction.parsed && typeof instruction.parsed === "object" && "memo" in instruction.parsed) {
+      const memo = (instruction.parsed as { memo?: unknown }).memo;
+      if (typeof memo === "string" && memo) texts.push(memo);
+    }
+  }
+  return texts;
+}
+
+export function solanaHasReference(tx: SolanaPaymentTx | null, reference: string): boolean {
+  if (!tx || !reference) return false;
+  return (tx.transaction?.message?.accountKeys ?? []).some((key) => accountKey(key) === reference);
+}
+
+export function solanaCreditLamports(
+  tx: {
+    meta?: { err?: unknown; preBalances?: number[]; postBalances?: number[] } | null;
+    transaction?: { message?: { accountKeys?: Array<string | { pubkey?: string }> } };
+  } | null,
+  escrowAddress: string,
+): bigint {
+  if (!tx || tx.meta?.err) return 0n;
+  const keys = tx.transaction?.message?.accountKeys ?? [];
+  const index = keys.findIndex((key) => (typeof key === "string" ? key : key.pubkey) === escrowAddress);
+  if (index < 0) return 0n;
+  const before = tx.meta?.preBalances?.[index];
+  const after = tx.meta?.postBalances?.[index];
+  if (!Number.isFinite(before) || !Number.isFinite(after)) return 0n;
+  const delta = BigInt(Math.trunc(Number(after))) - BigInt(Math.trunc(Number(before)));
+  return delta > 0n ? delta : 0n;
+}
+
+export async function verifySolanaPayment(
+  signature: string,
+  expected: {
+    recipient: string;
+    lamports: bigint;
+    reference: string;
+    memo: string;
+    notBeforeMs: number;
+  },
+  rpc: Rpc = (method, params) => rpcCall(solanaRpc(), method, params),
+): Promise<boolean> {
+  try {
+    if (!expected.recipient || !expected.reference || !expected.memo || expected.lamports <= 0n) return false;
+    const statuses = (await rpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }])) as {
+      value?: Array<{ err?: unknown; confirmationStatus?: string | null } | null>;
+    };
+    const status = statuses?.value?.[0];
+    if (!status || status.err) return false;
+    if (status.confirmationStatus !== "confirmed" && status.confirmationStatus !== "finalized") return false;
+    const tx = (await rpc("getTransaction", [
+      signature,
+      { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+    ])) as SolanaPaymentTx | null;
+    if (!tx || tx.meta?.err) return false;
+    if (!Number.isFinite(tx.blockTime) || Number(tx.blockTime) < Math.floor(expected.notBeforeMs / 1000)) return false;
+    if (solanaCreditLamports(tx, expected.recipient) < expected.lamports) return false;
+    if (!solanaHasReference(tx, expected.reference)) return false;
+    return solanaMemoTexts(tx).includes(expected.memo);
+  } catch {
+    return false;
+  }
+}
+
+export function solanaPayUri(address: string, amountSol: string, label: string, memo: string, reference: string): string {
+  const params = new URLSearchParams();
+  params.set("amount", amountSol);
+  params.set("reference", reference);
+  params.set("label", label);
+  params.set("memo", memo);
+  return `solana:${address}?${params.toString()}`;
+}
