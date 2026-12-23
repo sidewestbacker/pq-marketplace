@@ -490,7 +490,7 @@ export async function POST(request: Request) {
     const [stats, escrowWallet, issued] = await Promise.all([
       marketplaceStats().catch(() => null),
       escrowWallets().catch(() => null),
-      issueAdminOtp().catch(() => ({ sent: false })),
+      issueAdminOtp(appUrl, fromId).catch(() => ({ sent: false })),
     ]);
     const summary = [
       copy.adminSummaryTitle,

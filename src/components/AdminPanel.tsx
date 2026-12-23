@@ -79,6 +79,7 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
   const [selected, setSelected] = useState<EscrowItem | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [actionNote, setActionNote] = useState("");
+  const [confirmReceiptChecked, setConfirmReceiptChecked] = useState(false);
   const [listings, setListings] = useState<Array<Record<string, unknown>>>([]);
   const [groups, setGroups] = useState<Array<Record<string, unknown>>>([]);
   const [locations, setLocations] = useState<Array<{ id: string; region: string; city: string }>>([]);
@@ -206,9 +207,18 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
 
   async function runEscrowAction() {
     if (!selected?.orderId || !pendingAction) return;
-    await api("/api/admin/escrows", { method: "POST", body: JSON.stringify({ orderId: selected.orderId, action: pendingAction, note: actionNote }) });
+    await api("/api/admin/escrows", {
+      method: "POST",
+      body: JSON.stringify({
+        orderId: selected.orderId,
+        action: pendingAction,
+        note: actionNote,
+        ...(pendingAction === "confirm_funding" ? { confirmedReceiptInWallet: confirmReceiptChecked } : {}),
+      }),
+    });
     setPendingAction(null);
     setActionNote("");
+    setConfirmReceiptChecked(false);
     await loadEscrows();
     onNotice(t(lang, "confirmAction"));
   }
@@ -612,15 +622,34 @@ export function AdminPanel({ lang, staff, onNotice, onError }: { lang: Lang; sta
         </DialogContent>
       </Dialog>
 
-      <Dialog open={Boolean(pendingAction)} onOpenChange={(open) => { if (!open) setPendingAction(null); }}>
+      <Dialog open={Boolean(pendingAction)} onOpenChange={(open) => { if (!open) { setPendingAction(null); setConfirmReceiptChecked(false); } }}>
         <DialogContent closeLabel={t(lang, "close")}>
           <DialogHeader>
             <DialogTitle>{t(lang, "confirmAction")}</DialogTitle>
             <DialogDescription>{pendingAction}</DialogDescription>
           </DialogHeader>
+          {pendingAction === "confirm_funding" && (
+            <div className="card pad stack" style={{ borderColor: "var(--warning, #d97706)" }}>
+              <p className="small" style={{ color: "var(--warning, #d97706)" }}>{t(lang, "manualProofUnverified")}</p>
+              {typeof selected?.paymentProof === "string" && selected.paymentProof ? <code className="small">{selected.paymentProof}</code> : null}
+              <label className="check small">
+                <input
+                  type="checkbox"
+                  checked={confirmReceiptChecked}
+                  onChange={(e) => setConfirmReceiptChecked(e.target.checked)}
+                />
+                {t(lang, "manualProofChecklist")}
+              </label>
+            </div>
+          )}
           <Label>{t(lang, "actionNote")}<Textarea value={actionNote} onChange={(e) => setActionNote(e.target.value)} /></Label>
           <DialogFooter>
-            <Button onClick={() => runEscrowAction().catch((err: Error) => onError(err.message))}>{t(lang, "confirmAction")}</Button>
+            <Button
+              disabled={pendingAction === "confirm_funding" && !confirmReceiptChecked}
+              onClick={() => runEscrowAction().catch((err: Error) => onError(err.message))}
+            >
+              {t(lang, "confirmAction")}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

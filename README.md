@@ -55,4 +55,4 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Configure all secrets (`SOLANA_ESCROW_PRIVATE_KEY`, `DATABASE_URL` / `NETLIFY_DB_URL`, `TELEGRAM_BOT_TOKEN`, `ADMIN_ACCESS_TOKEN`, `WALLET_ENCRYPTION_KEY`) strictly via environment variables — never commit secrets to Git.
+Configure all secrets (`SOLANA_ESCROW_PRIVATE_KEY`, `DATABASE_URL` / `NETLIFY_DB_URL`, `TELEGRAM_BOT_TOKEN`, `WALLET_ENCRYPTION_KEY`) strictly via environment variables — never commit secrets to Git.

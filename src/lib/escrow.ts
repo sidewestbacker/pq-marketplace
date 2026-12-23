@@ -50,6 +50,10 @@ export type EscrowRow = {
   payout_error?: string | null;
   refund_tx?: string | null;
   escrow_solana_address?: string | null;
+  proof_status?: string | null;
+  verified_by?: string | null;
+  verified_at?: string | null;
+  verification_method?: string | null;
 };
 
 export function isAdmin(user: SessionUser): boolean {
@@ -287,52 +291,148 @@ function canSubmitPayment(state: EscrowState): boolean {
   return state === "awaiting_funding" || state === "payment_submitted";
 }
 
+const TRIVIAL_PROOFS = new Set(["test", "paid", "done", "sent", "ok", "okay", "yes", "manual", "payment", "transferred", "zaplacono", "bezahlt", "oplacono"]);
+
+function validateManualProof(method: string, rawProof: string): string {
+  const reference = rawProof.replace(/[\r\n\t]+/g, " ").trim();
+  if (!reference || reference.length < 8 || reference.length > 500) throw new Error("invalid_proof");
+  if (/^qt_/i.test(reference)) throw new Error("quote_mismatch");
+  const lower = reference.toLowerCase();
+  if (TRIVIAL_PROOFS.has(lower)) throw new Error("invalid_proof");
+  if (/^(.)\1+$/.test(reference.replace(/\s+/g, ""))) throw new Error("invalid_proof");
+
+  if (method === "xmr" || method === "btc") {
+    if (!/^[0-9a-f]{64}$/i.test(reference)) throw new Error("invalid_tx_hash");
+    return reference.toLowerCase();
+  }
+  if (method === "bey" || method === "lightning") {
+    const isHex64 = /^[0-9a-f]{64}$/i.test(reference);
+    const isBolt11 = /^ln(?:bc|tb|bcrt)[0-9a-z]{20,500}$/i.test(reference);
+    const isStructuredRef = /^[A-Za-z0-9_.:/@-]{12,200}$/.test(reference) && /[0-9a-f]/i.test(reference);
+    if (!isHex64 && !isBolt11 && !isStructuredRef) throw new Error("invalid_proof");
+    return reference;
+  }
+  if (method === "cake_pay") {
+    if (!/^[A-Za-z0-9_.:#-]{8,160}$/.test(reference) || !/\d/.test(reference)) throw new Error("invalid_proof");
+    return reference;
+  }
+  if (method === "manual") {
+    if (reference.length > 200 || !/[0-9]/.test(reference)) throw new Error("invalid_proof");
+    return reference;
+  }
+  throw new Error("invalid_method");
+}
+
 export async function submitManualPayment(escrow: EscrowRow, buyerId: string, method: string, proof: string) {
   if (escrow.buyer_id !== buyerId) throw new Error("forbidden");
   if (!canSubmitPayment(escrow.state)) throw new Error("invalid_status");
-  if (method !== "bey" && method !== "lightning" && method !== "manual") throw new Error("invalid_method");
-  const reference = proof.trim();
-  if (/^qt_/i.test(reference)) throw new Error("quote_mismatch");
-  if (method !== "manual" && reference.length < 4) throw new Error("invalid_proof");
-  const note = reference || `manual:${escrow.order_id}`;
+  if (
+    method !== "bey"
+    && method !== "lightning"
+    && method !== "manual"
+    && method !== "xmr"
+    && method !== "btc"
+    && method !== "cake_pay"
+  ) {
+    throw new Error("invalid_method");
+  }
+  const normalizedMethod = method === "lightning" ? "bey" : method;
+  const note = validateManualProof(method, proof);
+  const duplicate = await sql<{ id: string }>(
+    "select id from escrows where (payment_note = $1 or funding_ref = $1) and id <> $2 limit 1",
+    [note, escrow.id],
+  );
+  if (duplicate[0]) throw new Error("proof_reused");
+
   const updated = await sql<{ id: string }>(
     `update escrows
-     set state = 'payment_submitted', funding_method = $2, payment_note = $3, payment_submitted_at = now(), updated_at = now()
+     set state = 'payment_submitted',
+         funding_method = $2,
+         payment_note = $3,
+         payment_submitted_at = now(),
+         proof_status = 'pending_verification',
+         verified_by = null,
+         verified_at = null,
+         verification_method = null,
+         updated_at = now()
      where id = $1 and state in ('awaiting_funding', 'payment_submitted')
      returning id`,
-    [escrow.id, method === "lightning" ? "bey" : method, note.slice(0, 500)],
+    [escrow.id, normalizedMethod, note.slice(0, 500)],
   );
   if (!updated[0]) throw new Error("invalid_status");
   await sql(
-    "update orders set status = 'payment_submitted', payment_method = $2, payment_proof = $3, updated_at = now() where id = $1",
-    [escrow.order_id, method === "lightning" ? "bey" : method, note.slice(0, 500)],
+    `update orders
+     set status = 'payment_submitted',
+         payment_method = $2,
+         payment_proof = $3,
+         proof_status = 'pending_verification',
+         verified_by = null,
+         verified_at = null,
+         verification_method = null,
+         updated_at = now()
+     where id = $1`,
+    [escrow.order_id, normalizedMethod, note.slice(0, 500)],
   );
-  await addEvent(escrow.id, buyerId, "payment_submitted", escrow.state, "payment_submitted", note.slice(0, 180));
+  await addEvent(escrow.id, buyerId, "payment_submitted", escrow.state, "payment_submitted", `unverified_manual_proof:${note.slice(0, 140)}`);
 }
 
-export async function confirmManualPayment(escrow: EscrowRow, actorId: string | null, asAdmin: boolean) {
-  if (!asAdmin && (!actorId || escrow.seller_id !== actorId)) throw new Error("forbidden");
+export async function confirmManualPayment(
+  escrow: EscrowRow,
+  actorId: string | null,
+  asAdmin: boolean,
+  options?: { confirmedReceiptInWallet?: boolean; verificationNote?: string },
+) {
+  if (!asAdmin && (!actorId || escrow.seller_id !== actorId || escrow.buyer_id === actorId)) {
+    throw new Error("forbidden");
+  }
+  if (options?.confirmedReceiptInWallet !== true) {
+    throw new Error("verification_acknowledgement_required");
+  }
   if (asAdmin) {
     if (escrow.state !== "payment_submitted" && escrow.state !== "awaiting_funding") throw new Error("invalid_status");
-  } else if (escrow.state !== "payment_submitted") {
-    throw new Error("invalid_status");
+  } else {
+    if (escrow.state !== "payment_submitted") throw new Error("invalid_status");
+    if (!escrow.payment_note || escrow.payment_note.trim().length < 8) throw new Error("invalid_proof");
   }
   const fundingRef = `manual:${escrow.id}:${escrow.payment_note ?? escrow.order_id}`.slice(0, 180);
   const reused = await sql<{ id: string }>("select id from escrows where funding_ref = $1 and id <> $2", [fundingRef, escrow.id]);
   if (reused[0]) throw new Error("proof_reused");
+  const verifier = actorId ?? "admin";
+  const verificationMethod = asAdmin ? "manual_admin" : "manual_seller";
   const locked = await sql<{ id: string }>(
     `update escrows
-     set state = 'funded_locked', funding_method = coalesce(funding_method, 'manual'), funding_ref = $2, updated_at = now()
+     set state = 'funded_locked',
+         funding_method = coalesce(funding_method, 'manual'),
+         funding_ref = $2,
+         proof_status = 'verified_manual',
+         verified_by = $3,
+         verified_at = now(),
+         verification_method = $4,
+         updated_at = now()
      where id = $1 and state in ('payment_submitted', 'awaiting_funding')
      returning id`,
-    [escrow.id, fundingRef],
+    [escrow.id, fundingRef, verifier, verificationMethod],
   );
   if (!locked[0]) throw new Error("invalid_status");
   await sql(
-    "update orders set status = 'funded_locked', payment_confirmed_at = now(), updated_at = now() where id = $1",
-    [escrow.order_id],
+    `update orders
+     set status = 'funded_locked',
+         payment_confirmed_at = now(),
+         proof_status = 'verified_manual',
+         verified_by = $2,
+         verified_at = now(),
+         verification_method = $3,
+         updated_at = now()
+     where id = $1`,
+    [escrow.order_id, verifier, verificationMethod],
   );
-  await addEvent(escrow.id, actorId, asAdmin ? "admin_confirm_payment" : "seller_confirm_payment", escrow.state, "funded_locked", escrow.payment_note ?? "manual");
+  const detail = [
+    `verified_by:${verifier}`,
+    `method:${verificationMethod}`,
+    escrow.payment_note ? `ref:${escrow.payment_note.slice(0, 100)}` : "",
+    options.verificationNote ? `note:${options.verificationNote.slice(0, 120)}` : "",
+  ].filter(Boolean).join(" · ");
+  await addEvent(escrow.id, actorId, asAdmin ? "admin_confirm_payment" : "seller_confirm_payment", escrow.state, "funded_locked", detail);
   await notifyParties({ ...escrow, state: "funded_locked" }, "escrowFunded");
 }
 
@@ -416,15 +516,34 @@ export async function fundEscrow(escrow: EscrowRow, buyerId: string, method: str
       if (method === "cashu") {
         await lockCashuToken(proof, escrow.id, Number(escrow.price_sats));
       }
+      const autoProofStatus = method === "solana" ? "verified_onchain" : "verified_cashu";
+      const autoMethod = method === "solana" ? "solana_rpc" : "cashu_mint";
       const locked = await sql<{ id: string }>(
-        `update escrows set state = 'funded_locked', funding_method = $2, funding_ref = $3, updated_at = now()
+        `update escrows
+         set state = 'funded_locked',
+             funding_method = $2,
+             funding_ref = $3,
+             proof_status = $4,
+             verified_by = 'system',
+             verified_at = now(),
+             verification_method = $5,
+             updated_at = now()
          where id = $1 and state in ('awaiting_funding', 'payment_submitted') returning id`,
-        [escrow.id, method, fundingRef],
+        [escrow.id, method, fundingRef, autoProofStatus, autoMethod],
       );
       if (!locked[0]) throw new Error("invalid_status");
       await sql(
-        "update orders set status = 'funded_locked', payment_method = $2, payment_proof = $3, updated_at = now() where id = $1",
-        [escrow.order_id, method, method === "cashu" ? fundingRef : proof],
+        `update orders
+         set status = 'funded_locked',
+             payment_method = $2,
+             payment_proof = $3,
+             proof_status = $4,
+             verified_by = 'system',
+             verified_at = now(),
+             verification_method = $5,
+             updated_at = now()
+         where id = $1`,
+        [escrow.order_id, method, method === "cashu" ? fundingRef : proof, autoProofStatus, autoMethod],
       );
       return locked;
     });
@@ -616,5 +735,9 @@ export function publicEscrow(escrow: EscrowRow) {
     feeBolt11: escrow.fee_bolt11,
     paymentNote: escrow.payment_note,
     paymentSubmittedAt: escrow.payment_submitted_at,
+    proofStatus: escrow.proof_status ?? (escrow.state === "payment_submitted" ? "pending_verification" : "none"),
+    verifiedBy: escrow.verified_by ?? null,
+    verifiedAt: escrow.verified_at ?? null,
+    verificationMethod: escrow.verification_method ?? null,
   };
 }

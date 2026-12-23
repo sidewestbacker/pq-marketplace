@@ -1,3 +1,4 @@
+import { PayloadTooLargeError, readJsonBody } from "@/lib/http";
 import { allowRateDb, clientKey } from "@/lib/rate-limit";
 import {
   checkProofState,
@@ -15,6 +16,9 @@ import {
 } from "@/lib/mint";
 
 export const dynamic = "force-dynamic";
+
+const CASHU_MAX_BODY_BYTES = 64 * 1024;
+const CASHU_MAX_ITEMS = 128;
 
 function mintCorsHeaders(request: Request): Record<string, string> {
   const headers: Record<string, string> = {
@@ -80,37 +84,48 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
 export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }) {
   if (!(await allowRateDb(`mint:${clientKey(request)}`, 60, 60_000))) return cashuError(request, "rate limited", 429);
   const path = (await context.params).path.join("/");
-  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  if (!body) return cashuError(request, "invalid body");
+  let body: Record<string, unknown>;
+  try {
+    body = await readJsonBody(request, CASHU_MAX_BODY_BYTES);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return cashuError(request, "payload too large", 413);
+    }
+    return cashuError(request, "invalid body", 400);
+  }
   try {
     if (path === "mint/quote/bolt11") {
       return mintCors(request, await createMintQuote(Number(body.amount)));
     }
     if (path === "mint/bolt11") {
-      return mintCors(request, await mintFromQuote(String(body.quote ?? ""), Array.isArray(body.outputs) ? body.outputs as never : []));
+      const outputs = Array.isArray(body.outputs) ? body.outputs : [];
+      if (outputs.length > CASHU_MAX_ITEMS) return cashuError(request, "too many outputs", 413);
+      return mintCors(request, await mintFromQuote(String(body.quote ?? ""), outputs as never));
     }
     if (path === "melt/quote/bolt11") {
       return mintCors(request, await createMeltQuote(String(body.request ?? "")));
     }
     if (path === "melt/bolt11") {
-      return mintCors(request, await meltFromQuote(
-        String(body.quote ?? ""),
-        Array.isArray(body.inputs) ? body.inputs as never : [],
-        Array.isArray(body.outputs) ? body.outputs as never : [],
-      ));
+      const inputs = Array.isArray(body.inputs) ? body.inputs : [];
+      const outputs = Array.isArray(body.outputs) ? body.outputs : [];
+      if (inputs.length > CASHU_MAX_ITEMS || outputs.length > CASHU_MAX_ITEMS) return cashuError(request, "too many items", 413);
+      return mintCors(request, await meltFromQuote(String(body.quote ?? ""), inputs as never, outputs as never));
     }
     if (path === "swap") {
-      return mintCors(request, await swapProofs(
-        Array.isArray(body.inputs) ? body.inputs as never : [],
-        Array.isArray(body.outputs) ? body.outputs as never : [],
-      ));
+      const inputs = Array.isArray(body.inputs) ? body.inputs : [];
+      const outputs = Array.isArray(body.outputs) ? body.outputs : [];
+      if (inputs.length > CASHU_MAX_ITEMS || outputs.length > CASHU_MAX_ITEMS) return cashuError(request, "too many items", 413);
+      return mintCors(request, await swapProofs(inputs as never, outputs as never));
     }
     if (path === "checkstate") {
       const ys = Array.isArray(body.Ys) ? body.Ys.map(String) : [];
+      if (ys.length > CASHU_MAX_ITEMS) return cashuError(request, "too many items", 413);
       return mintCors(request, await checkProofState(ys));
     }
     if (path === "restore") {
-      return mintCors(request, await restorePromises(Array.isArray(body.outputs) ? body.outputs as never : []));
+      const outputs = Array.isArray(body.outputs) ? body.outputs : [];
+      if (outputs.length > CASHU_MAX_ITEMS) return cashuError(request, "too many outputs", 413);
+      return mintCors(request, await restorePromises(outputs as never));
     }
     return cashuError(request, "not found", 404);
   } catch (error) {

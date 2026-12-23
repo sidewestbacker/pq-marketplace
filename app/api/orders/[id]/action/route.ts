@@ -1,4 +1,4 @@
-import { requireUser, isResponse, json, readBody } from "@/lib/http";
+import { requireUser, isResponse, json, PayloadTooLargeError, readBody } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { newId } from "@/lib/ids";
 import { cleanMultiline } from "@/lib/validate";
@@ -19,7 +19,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const user = await requireUser();
   if (isResponse(user)) return user;
   const { id } = await context.params;
-  const body = await readBody(request).catch(() => null);
+  let body: Record<string, unknown> | null = null;
+  try {
+    body = await readBody(request, 16 * 1024);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) return json({ error: "payload_too_large" }, 413);
+    return json({ error: "invalid_body" }, 400);
+  }
   const action = typeof body?.action === "string" ? body.action : "";
   const orders = await sql<{ id: string; buyer_id: string; seller_id: string; listing_id: string; status: string }>(
     "select id, buyer_id, seller_id, listing_id, status from orders where id = $1",
@@ -38,8 +44,11 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return json({ ok: true, status: "cancelled" });
     }
     if (action === "confirm_manual_payment") {
-      await confirmManualPayment(escrow, user.id, admin);
-      return json({ ok: true, status: "funded_locked" });
+      await confirmManualPayment(escrow, user.id, admin, {
+        confirmedReceiptInWallet: body?.confirmedReceiptInWallet === true,
+        verificationNote: cleanMultiline(body?.note, 300),
+      });
+      return json({ ok: true, status: "funded_locked", proofStatus: "verified_manual" });
     }
     if (action === "deliver" || action === "confirm_payment") {
       await markDelivered(escrow, user.id, cleanMultiline(body?.note, 500));

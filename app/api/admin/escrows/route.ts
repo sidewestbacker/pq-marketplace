@@ -125,9 +125,12 @@ export async function POST(request: Request) {
   try {
     const escrow = await ensureEscrow(orderId);
     if (action === "confirm_payment" || action === "confirm_funding") {
-      await confirmManualPayment(escrow, admin.userId, true);
+      await confirmManualPayment(escrow, admin.userId ?? admin.actor, true, {
+        confirmedReceiptInWallet: body?.confirmedReceiptInWallet === true,
+        verificationNote: note,
+      });
       await auditAdmin(admin.actor, "escrow_confirm_funding", orderId, note || escrow.state);
-      return json({ ok: true, status: "funded_locked" });
+      return json({ ok: true, status: "funded_locked", proofStatus: "verified_manual" });
     }
     if (action === "deliver") {
       await markDelivered(escrow, admin.userId ?? admin.actor, note, true);

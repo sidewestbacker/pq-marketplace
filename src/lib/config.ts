@@ -24,10 +24,6 @@ export function adminIds(): string[] {
   return [...new Set([OWNER_TELEGRAM_ID, ...fromEnv])];
 }
 
-export function adminAccessToken(): string {
-  return process.env.ADMIN_ACCESS_TOKEN?.trim() ?? "";
-}
-
 export function isVerifiedAdminIdentity(telegramId: string | null | undefined): boolean {
   return Boolean(telegramId && adminIds().includes(telegramId));
 }

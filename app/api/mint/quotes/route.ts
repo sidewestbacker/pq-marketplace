@@ -1,4 +1,4 @@
-import { requireUser, isResponse, json, readBody } from "@/lib/http";
+import { requireUser, isResponse, json, PayloadTooLargeError, readBody } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { allowRateDb } from "@/lib/rate-limit";
 import { createMintQuote } from "@/lib/mint";
@@ -41,7 +41,13 @@ export async function POST(request: Request) {
   const user = await requireUser();
   if (isResponse(user)) return user;
   if (!(await allowRateDb(`mint-quote:${user.id}`, 8, 60 * 60_000))) return json({ error: "rate_limited" }, 429);
-  const body = await readBody(request).catch(() => null);
+  let body: Record<string, unknown>;
+  try {
+    body = await readBody(request, 8 * 1024);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) return json({ error: "payload_too_large" }, 413);
+    return json({ error: "invalid_body" }, 400);
+  }
   const amount = Number(body?.amount);
   try {
     const quote = await createMintQuote(amount, undefined, user.id);

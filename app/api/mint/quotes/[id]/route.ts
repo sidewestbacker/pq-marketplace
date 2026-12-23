@@ -1,4 +1,4 @@
-import { requireUser, isResponse, json, readBody } from "@/lib/http";
+import { requireUser, isResponse, json, PayloadTooLargeError, readBody } from "@/lib/http";
 import { sql } from "@/lib/db";
 import { mintQuoteState, submitMintPayment } from "@/lib/mint";
 
@@ -19,7 +19,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const user = await requireUser();
   if (isResponse(user)) return user;
   const { id } = await context.params;
-  const body = await readBody(request).catch(() => null);
+  let body: Record<string, unknown>;
+  try {
+    body = await readBody(request, 8 * 1024);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) return json({ error: "payload_too_large" }, 413);
+    return json({ error: "invalid_body" }, 400);
+  }
   try {
     await submitMintPayment(id, user.id, typeof body?.reference === "string" ? body.reference : "");
     return json({ ok: true, state: "UNPAID" });

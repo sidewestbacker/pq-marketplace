@@ -364,6 +364,10 @@ function errorLabel(lang: Lang, code: string): string {
     account_required: "telegramLoginRequired",
     reserved_handle: "reservedHandle",
     reserved_address: "reservedAddress",
+    verification_acknowledgement_required: "verificationRequired",
+    shared_token_disabled: "sharedTokenDisabled",
+    invalid_tx_hash: "invalidTxHash",
+    payload_too_large: "payloadTooLarge",
     address_taken: "addressTaken",
     login_expired: "loginExpired",
     bot_token_missing: "botTokenMissing",
@@ -487,7 +491,7 @@ export function MarketApp() {
   const [mintQr, setMintQr] = useState("");
   const [issuedCashu, setIssuedCashu] = useState("");
   const [adminCode, setAdminCode] = useState("");
-  const [adminToken, setAdminToken] = useState("");
+  const [manualConfirmChecks, setManualConfirmChecks] = useState<Record<string, boolean>>({});
   const [disputeReason, setDisputeReason] = useState("");
   const [claimOutputs, setClaimOutputs] = useState("");
   const [pqm, setPqm] = useState<{ balance: number; tier: string; progress: number; founderMin: number; nextTier?: string | null; nextMin?: number | null; qualified?: boolean; remaining?: number; internal?: number; solana?: number } | null>(null);
@@ -671,7 +675,25 @@ export function MarketApp() {
           const detail = await api<{ listing: Listing }>(`/api/listings/${listingId}`);
           setSelected(detail.listing);
         }
-        const hashCode = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("login_code") ?? "";
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+        const hashAdminToken = hashParams.get("admin_token") ?? "";
+        if (/^[A-Za-z0-9_-]{32,128}$/.test(hashAdminToken)) {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          const unlocked = await api<{ ok?: boolean }>("/api/admin/login", {
+            method: "POST",
+            body: JSON.stringify({ action: "verify_otp", code: hashAdminToken }),
+          }).catch(() => null);
+          if (unlocked?.ok) {
+            const refreshed = await api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session").catch(() => null);
+            setStaff(refreshed?.staff ?? { role: "super_admin", superAdmin: true, permissions: {} });
+            setIsAdmin(true);
+            setTab("admin");
+            setNotice(t(initial, "adminUnlocked"));
+          } else {
+            setError(t(initial, "loginExpired"));
+          }
+        }
+        const hashCode = hashParams.get("login_code") ?? "";
         if (/^[0-9a-f]{48}$/.test(hashCode)) {
           window.history.replaceState(null, "", window.location.pathname + window.location.search);
           const linked = await api<{ user: User | null; isAdmin?: boolean }>("/api/auth/telegram/callback", {
@@ -696,7 +718,25 @@ export function MarketApp() {
 
   useEffect(() => {
     const consumeHashLogin = () => {
-      const hashCode = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("login_code") ?? "";
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const hashAdminToken = hashParams.get("admin_token") ?? "";
+      if (/^[A-Za-z0-9_-]{32,128}$/.test(hashAdminToken)) {
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        api<{ ok?: boolean }>("/api/admin/login", {
+          method: "POST",
+          body: JSON.stringify({ action: "verify_otp", code: hashAdminToken }),
+        })
+          .then(() => api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session"))
+          .then((refreshed) => {
+            setStaff(refreshed.staff ?? { role: "super_admin", superAdmin: true, permissions: {} });
+            setIsAdmin(true);
+            setTab("admin");
+            setNotice(t(lang, "adminUnlocked"));
+          })
+          .catch(() => setError(t(lang, "loginExpired")));
+        return;
+      }
+      const hashCode = hashParams.get("login_code") ?? "";
       if (!/^[0-9a-f]{48}$/.test(hashCode)) return;
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
       api<{ user: User | null; isAdmin?: boolean }>("/api/auth/telegram/callback", {
@@ -1551,7 +1591,25 @@ export function MarketApp() {
                 <span key={index} className="small muted">{event.action === "admin_note" ? `${t(lang, "adminNotesVisible")}: ` : ""}{event.action} · {event.to_state}{event.detail ? ` · ${event.detail}` : ""}</span>
               ))}
               {order.role === "buyer" && (order.status === "awaiting_funding" || order.status === "awaiting_payment" || order.status === "payment_submitted") && <Button onClick={() => openCheckout(order.id).catch((err: Error) => setError(err.message))}>{t(lang, "payScreen")}</Button>}
-              {order.role === "seller" && order.status === "payment_submitted" && <Button onClick={() => orderAction(order.id, "confirm_manual_payment").catch((err: Error) => setError(err.message))}>{t(lang, "confirmPaymentReceived")}</Button>}
+              {order.role === "seller" && order.status === "payment_submitted" && (
+                <div className="card pad stack" style={{ borderColor: "var(--warning, #d97706)" }}>
+                  <p className="small" style={{ color: "var(--warning, #d97706)" }}>{t(lang, "manualProofUnverified")}</p>
+                  <label className="check small">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(manualConfirmChecks[order.id])}
+                      onChange={(e) => setManualConfirmChecks((prev) => ({ ...prev, [order.id]: e.target.checked }))}
+                    />
+                    {t(lang, "manualProofChecklist")}
+                  </label>
+                  <Button
+                    disabled={!manualConfirmChecks[order.id]}
+                    onClick={() => orderAction(order.id, "confirm_manual_payment", { confirmedReceiptInWallet: Boolean(manualConfirmChecks[order.id]) }).catch((err: Error) => setError(err.message))}
+                  >
+                    {t(lang, "confirmPaymentReceived")}
+                  </Button>
+                </div>
+              )}
               {order.role === "seller" && (order.status === "funded_locked" || order.status === "paid_pending") && <Button onClick={() => orderAction(order.id, "deliver")}>{t(lang, "markDelivered")}</Button>}
               {order.role === "buyer" && order.status === "delivered" && <Button onClick={() => orderAction(order.id, "release")}>{t(lang, "releaseEscrow")}</Button>}
               {order.role === "buyer" && (order.status === "awaiting_funding" || order.status === "awaiting_payment" || order.status === "payment_submitted") && <Button variant="outline" onClick={() => orderAction(order.id, "cancel")}>{t(lang, "cancel")}</Button>}
@@ -1600,10 +1658,8 @@ export function MarketApp() {
             <h3>{t(lang, "adminPanel")}</h3>
             <p className="small muted">{t(lang, "adminHint")}</p>
             <Button onClick={() => setNotice(t(lang, "adminCodeViaBot"))}>{t(lang, "sendLoginCode")}</Button>
-            <label>{t(lang, "loginCode")}<Input inputMode="numeric" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
-            <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</Button>
-            <label>{t(lang, "adminToken")}<Input value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
-            <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "token", token: adminToken }) }).then(() => { setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockWithToken")}</Button>
+            <label>{t(lang, "loginCode")}<Input type="password" autoComplete="one-time-code" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
+            <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => { setAdminCode(""); setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</Button>
           </div>
         </section>
       )}
@@ -1710,10 +1766,8 @@ export function MarketApp() {
               <h3>{t(lang, "adminPanel")}</h3>
               <p className="small muted">{t(lang, "adminHint")}</p>
               <Button onClick={() => setNotice(t(lang, "adminCodeViaBot"))}>{t(lang, "sendLoginCode")}</Button>
-              <label>{t(lang, "loginCode")}<Input inputMode="numeric" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
-              <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session")).then((session) => { setStaff(session.staff ?? { role: "super_admin", superAdmin: true, permissions: {} }); setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</Button>
-              <label>{t(lang, "adminToken")}<Input value={adminToken} onChange={(e) => setAdminToken(e.target.value)} /></label>
-              <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "token", token: adminToken }) }).then(() => api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session")).then((session) => { setStaff(session.staff ?? { role: "super_admin", superAdmin: true, permissions: {} }); setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockWithToken")}</Button>
+              <label>{t(lang, "loginCode")}<Input type="password" autoComplete="one-time-code" value={adminCode} onChange={(e) => setAdminCode(e.target.value)} /></label>
+              <Button variant="outline" onClick={() => api("/api/admin/login", { method: "POST", body: JSON.stringify({ action: "verify_otp", code: adminCode }) }).then(() => api<{ staff?: { role: string; superAdmin: boolean; permissions: Record<string, boolean> } | null }>("/api/session")).then((session) => { setAdminCode(""); setStaff(session.staff ?? { role: "super_admin", superAdmin: true, permissions: {} }); setIsAdmin(true); setTab("admin"); setNotice(t(lang, "adminUnlocked")); }).catch((err: Error) => setError(err.message))}>{t(lang, "unlockAdmin")}</Button>
             </div>
           )}
           {isAdmin && <Button onClick={() => setTab("admin")}>{t(lang, "adminPanel")}</Button>}
